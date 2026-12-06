@@ -1,7 +1,11 @@
 package week7.ui;
 
+import week7.content.LocationLibrary;
 import week7.engine.GameEngine;
 import week7.model.EventDefinition;
+import week7.model.GameState;
+import week7.model.Location;
+import week7.model.LocationActivity;
 import week7.model.Option;
 import week7.model.Task;
 
@@ -17,503 +21,444 @@ import javax.swing.JTextArea;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
-import java.util.Stack;
 
 /**
- * GamePanel —— 游戏主界面，也是唯一“一直显示”的页面。
+ * GamePanel is the main campus-life simulation screen.
  *
- * ================== 视觉分区（和设计文档 01 §8 的草图对应） ==================
+ * Layout:
+ *   top     date, weather, and six compact status meters
+ *   left    student portrait, identity, weekly focus, and Todo list
+ *   center  illustrated campus map; events open as an overlaid story card
+ *   right   selected location illustration, description, and activities
+ *   bottom  inventory, schedule, notifications, and turn information
  *
- *  ┌────────────────────────────────────────────────────────────────┐
- *  │ 第 4 天 · 周一 12/07 · 13:10      下一安排：13:15 CS201 Lecture │
- *  │ 学业 68 ▓▓▓▓▓░░  压力 35 ▓▓░░░  精力 65 …（六项横排）           │
- *  ├──────────────────────┬─────────────────────────────────────────┤
- *  │ Todo List            │ CS201 Lecture                           │
- *  │ ┌──────────────────┐ │ 13:15，讲座开始了……                      │
- *  │ │ Final Project 60%│ │                                         │
- *  │ └──────────────────┘ │ [ 认真听课 ]                             │
- *  │ 自由行动              │ [ 低头刷手机 ]                          │
- *  │ [睡觉][吃饭]          ├─────────────────────────────────────────┤
- *  │                      │ 最近发生                                 │
- *  └──────────────────────┴─────────────────────────────────────────┘
- *
- * ================== 这一层最重要的一条纪律 ==================
- * 界面只“读”引擎、只“叫”引擎做事，绝不自己改数值。
- * 每次点击后统一调用 refreshAll() 重新读一遍状态，
- * 就不会出现“界面显示 60、实际 80”这种最难查的 bug。
+ * The panel only reads state from GameEngine and calls engine methods. It never
+ * edits academic performance, stress, energy, money, or task progress itself.
  */
 public class GamePanel extends JPanel {
 
-    // 左右两栏的比例：左栏固定宽度，右栏自适应（窗口拉大时只有右栏变宽）
-    private static final int LEFT_WIDTH = 340;
-
     private MainFrame frame;
+    private GameState displayedState;
 
-    // 顶部
-    private JLabel timeLabel;
-    private JLabel nextLabel;
-    private StatBar academicBar;
-    private StatBar stressBar;
-    private StatBar energyBar;
-    private StatBar lifeBar;
-    private StatBar healthBar;
-    private StatBar moneyBar;
+    private GameHUD hud;
+    private CampusMapPanel mapPanel;
+    private LocationPanel locationPanel;
 
-    // 左栏
+    private JPanel profileCard;
+    private JLabel roleLabel;
+    private JLabel statusLabel;
     private JPanel todoPanel;
-    private JPanel actionPanel;
-    private final ArrayList<JButton> taskButtons = new ArrayList<JButton>();
-    private final ArrayList<JButton> actionButtons = new ArrayList<JButton>();
+    private JTextArea goalArea;
 
-    // 右栏
-    private JLabel eventTitle;
+    private JPanel centerArea;
+    private JPanel eventCard;
+    private JTextArea eventTitle;
     private JLabel eventSubtitle;
     private JTextArea eventBody;
+    private EventArtStrip eventArt;
     private JPanel optionPanel;
+
+    private JLabel notificationLabel;
+    private JLabel scheduleLabel;
+    private final ArrayList<JButton> taskButtons = new ArrayList<JButton>();
     private final ArrayList<JButton> optionButtons = new ArrayList<JButton>();
-    private JTextArea historyArea;
-    private JTextArea upcomingArea;
+    private final ArrayList<JButton> actionButtons = new ArrayList<JButton>();
 
     public GamePanel(MainFrame frame) {
         this.frame = frame;
-        Theme.pagePadding(this);
-        setLayout(new BorderLayout(0, 14));
+        setBackground(new Color(0xE7, 0xE1, 0xD3));
+        setLayout(new BorderLayout(0, 10));
+        setBorder(Theme.pad(12, 14, 12, 14));
 
-        add(buildTop(), BorderLayout.NORTH);
+        hud = new GameHUD();
+        hud.setPreferredSize(new Dimension(100, 88));
+
+        mapPanel = new CampusMapPanel(frame);
+        locationPanel = new LocationPanel(frame, this);
+        locationPanel.setPreferredSize(new Dimension(300, 100));
+
+        add(hud, BorderLayout.NORTH);
         add(buildCenter(), BorderLayout.CENTER);
+        add(buildBottomBar(), BorderLayout.SOUTH);
     }
 
-    // =====================================================================
-    //  顶部：时间 + 下一安排 + 六项数值
-    // =====================================================================
-    private JPanel buildTop() {
-        JPanel top = new JPanel();
-        top.setOpaque(false);
-        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-
-        // 第一行：左边时间，右边下一安排
-        JPanel line1 = new JPanel(new BorderLayout());
-        line1.setOpaque(false);
-        Theme.fillWidth(line1, 26);
-
-        timeLabel = new JLabel("第 1 天");
-        timeLabel.setFont(new Font("Microsoft YaHei", Font.BOLD, 17));
-        timeLabel.setForeground(Theme.TEXT);
-
-        nextLabel = new JLabel("下一安排：—");
-        nextLabel.setFont(Theme.SMALL);
-        nextLabel.setForeground(Theme.MUTED);
-        nextLabel.setHorizontalAlignment(JLabel.RIGHT);
-
-        line1.add(timeLabel, BorderLayout.WEST);
-        line1.add(nextLabel, BorderLayout.EAST);
-
-        // 第二行：六项数值，等宽六格
-        JPanel stats = new JPanel(new GridLayout(1, 6, 22, 0));
-        stats.setOpaque(false);
-        Theme.fillWidth(stats, 34);
-        academicBar = new StatBar("学业", Theme.ACCENT, false);
-        stressBar = new StatBar("压力", Theme.BAD, false);
-        energyBar = new StatBar("精力", Theme.OK, false);
-        lifeBar = new StatBar("生活", new Color(0x8E, 0x6C, 0xB8), false);
-        healthBar = new StatBar("健康", new Color(0x39, 0x8E, 0x92), false);
-        moneyBar = new StatBar("金钱", Theme.WARN, true);
-        stats.add(academicBar);
-        stats.add(stressBar);
-        stats.add(energyBar);
-        stats.add(lifeBar);
-        stats.add(healthBar);
-        stats.add(moneyBar);
-
-        top.add(line1);
-        top.add(Box.createVerticalStrut(6));
-        top.add(stats);
-        return top;
-    }
-
-    // =====================================================================
-    //  中间：左栏（Todo + 自由行动） / 右栏（事件 + 最近发生）
-    // =====================================================================
     private JPanel buildCenter() {
-        JPanel center = new JPanel(new BorderLayout(14, 0));
+        JPanel center = new JPanel(new BorderLayout(10, 0));
         center.setOpaque(false);
-        center.add(buildLeftColumn(), BorderLayout.WEST);
-        center.add(buildRightColumn(), BorderLayout.CENTER);
+        center.add(buildLeftRail(), BorderLayout.WEST);
+
+        centerArea = new JPanel(new BorderLayout(0, 8));
+        centerArea.setOpaque(false);
+        centerArea.add(mapPanel, BorderLayout.CENTER);
+        eventCard = buildEventCard();
+        eventCard.setVisible(false);
+        centerArea.add(eventCard, BorderLayout.SOUTH);
+        center.add(centerArea, BorderLayout.CENTER);
+        center.add(locationPanel, BorderLayout.EAST);
         return center;
     }
 
-    private JPanel buildLeftColumn() {
-        // 上面：Todo List（会滚动）；下面：自由行动（固定在卡片底部）。
-        // 任务少的时候，空白落在中间的滚动区里，行动按钮不会被顶到半空中。
-        /*
-         * 左栏底色用浅一点的颜色（CARD_ALT），任务卡本身是白的。
-         * 这样“卡片”和“列表区域”在一眼上就能分开；
-         * 任务少的时候，多出来的空白也像是“列表还有位置”，不会显得界面空掉了。
-         */
-        todoPanel = new JPanel();
-        todoPanel.setLayout(new BoxLayout(todoPanel, BoxLayout.Y_AXIS));
-        todoPanel.setBackground(Theme.CARD_ALT);
-        todoPanel.setBorder(Theme.pad(4, 4, 4, 4));
+    private JPanel buildLeftRail() {
+        JPanel rail = new JPanel(new BorderLayout(0, 9));
+        rail.setOpaque(false);
+        rail.setPreferredSize(new Dimension(208, 100));
 
-        JScrollPane scroll = new JScrollPane(todoPanel);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        scroll.setBackground(Theme.CARD_ALT);
-        scroll.getViewport().setBackground(Theme.CARD_ALT);
-
-        actionPanel = new JPanel(new GridLayout(0, 2, 6, 6));
-        actionPanel.setOpaque(false);
-        actionPanel.setBorder(Theme.pad(10, 4, 4, 4));
-
-        JLabel actionTitle = new JLabel("自由行动");
-        actionTitle.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
-        actionTitle.setForeground(Theme.MUTED);
-        actionTitle.setBorder(Theme.pad(0, 4, 2, 4));
-
-        JPanel south = new JPanel(new BorderLayout());
-        south.setOpaque(false);
-        south.add(actionTitle, BorderLayout.NORTH);
-        south.add(actionPanel, BorderLayout.CENTER);
-
-        JPanel column = new JPanel(new BorderLayout(0, 6));
-        column.setBackground(Theme.CARD);
-        column.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER),
+        profileCard = new JPanel(new BorderLayout(0, 5));
+        profileCard.setBackground(new Color(0xF8, 0xF2, 0xE5));
+        profileCard.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xC9, 0xC1, 0xAE)),
                 Theme.pad(8, 8, 8, 8)));
-        column.setPreferredSize(new Dimension(LEFT_WIDTH, 100));
-        column.add(scroll, BorderLayout.CENTER);
-        column.add(south, BorderLayout.SOUTH);
-        return column;
+
+        PortraitPanel portrait = new PortraitPanel();
+        portrait.setPreferredSize(new Dimension(188, 105));
+        JPanel identity = new JPanel();
+        identity.setOpaque(false);
+        identity.setLayout(new BoxLayout(identity, BoxLayout.Y_AXIS));
+        JLabel name = new JLabel("LIN ZHIXIA");
+        name.setFont(new Font("Georgia", Font.BOLD, 17));
+        name.setForeground(Theme.TEXT);
+        roleLabel = new JLabel("Second-year student");
+        roleLabel.setFont(Theme.TINY);
+        roleLabel.setForeground(new Color(0x8D, 0x76, 0x58));
+        statusLabel = new JLabel("Finding a rhythm");
+        statusLabel.setFont(Theme.TINY);
+        statusLabel.setForeground(Theme.MUTED);
+        identity.add(name);
+        identity.add(roleLabel);
+        identity.add(Box.createVerticalStrut(3));
+        identity.add(statusLabel);
+
+        profileCard.add(portrait, BorderLayout.NORTH);
+        profileCard.add(identity, BorderLayout.CENTER);
+
+        todoPanel = new JPanel();
+        todoPanel.setOpaque(false);
+        todoPanel.setLayout(new BoxLayout(todoPanel, BoxLayout.Y_AXIS));
+        JScrollPane todoScroll = new JScrollPane(todoPanel);
+        todoScroll.setBorder(BorderFactory.createEmptyBorder());
+        todoScroll.getViewport().setBackground(new Color(0xE7, 0xE1, 0xD3));
+        todoScroll.getVerticalScrollBar().setUnitIncrement(14);
+
+        JPanel tasks = new JPanel(new BorderLayout(0, 7));
+        tasks.setOpaque(false);
+        JLabel focusLabel = new JLabel("WEEKLY FOCUS");
+        focusLabel.setFont(new Font("Avenir Next", Font.BOLD, 11));
+        focusLabel.setForeground(new Color(0x8B, 0x72, 0x50));
+        tasks.add(focusLabel, BorderLayout.NORTH);
+        tasks.add(todoScroll, BorderLayout.CENTER);
+
+        JPanel goals = new JPanel(new BorderLayout(0, 5));
+        goals.setBackground(new Color(0xF8, 0xF2, 0xE5));
+        goals.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xC9, 0xC1, 0xAE)),
+                Theme.pad(8, 9, 8, 9)));
+        JLabel goalsTitle = new JLabel("CURRENT GOALS");
+        goalsTitle.setFont(new Font("Avenir Next", Font.BOLD, 11));
+        goalsTitle.setForeground(new Color(0x8B, 0x72, 0x50));
+        goalArea = Theme.paragraph("", Theme.MUTED, Theme.TINY, 3);
+        goals.add(goalsTitle, BorderLayout.NORTH);
+        goals.add(goalArea, BorderLayout.CENTER);
+        goals.setPreferredSize(new Dimension(200, 96));
+
+        rail.add(profileCard, BorderLayout.NORTH);
+        rail.add(tasks, BorderLayout.CENTER);
+        rail.add(goals, BorderLayout.SOUTH);
+        return rail;
     }
 
-    private JPanel buildRightColumn() {
-        JPanel right = new JPanel(new BorderLayout(0, 12));
-        right.setOpaque(false);
-
-        /*
-         * 版面分配（参考设计文档里“像 Galgame 的文字界面”这个要求）：
-         *  - 上方：事件卡占满剩余高度，文字从顶部开始排，选项固定在卡片底部；
-         *  - 下方：130px 的两栏（接下来的安排 / 最近发生）。
-         *
-         * 选项放底部是刻意的：文字多时正文向下长，选项始终在同一个位置，
-         * 玩家不会因为“这次描述长一点”就找不到按钮。
-         */
-        right.add(buildEventCard(), BorderLayout.CENTER);
-
-        JPanel bottom = new JPanel(new GridLayout(1, 2, 12, 0));
-        bottom.setOpaque(false);
-        // 150px 大约能放 4 行“接下来的安排”和 5 行历史，正好是常用的信息量
-        bottom.setPreferredSize(new Dimension(100, 150));
-        bottom.add(buildUpcomingCard());
-        bottom.add(buildHistoryCard());
-        right.add(bottom, BorderLayout.SOUTH);
-        return right;
-    }
-
-    /** “接下来”：最近几条固定安排，让玩家随时知道后面被什么占住。 */
-    private JPanel buildUpcomingCard() {
-        JPanel card = new JPanel(new BorderLayout(0, 4));
-        card.setBackground(Theme.CARD);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER),
-                Theme.pad(8, 12, 8, 12)));
-
-        JLabel title = new JLabel("接下来的安排");
-        title.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
-        title.setForeground(Theme.MUTED);
-
-        upcomingArea = new JTextArea();
-        upcomingArea.setEditable(false);
-        upcomingArea.setFont(Theme.SMALL);
-        upcomingArea.setForeground(Theme.TEXT);
-        upcomingArea.setBackground(Theme.CARD);
-        upcomingArea.setLineWrap(true);
-        upcomingArea.setWrapStyleWord(true);
-
-        JScrollPane scroll = new JScrollPane(upcomingArea);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getViewport().setBackground(Theme.CARD);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-
-        card.add(title, BorderLayout.NORTH);
-        card.add(scroll, BorderLayout.CENTER);
-        return card;
-    }
-
-    /** 事件卡片：标题 / 正文（可滚动）/ 选项按钮。 */
     private JPanel buildEventCard() {
-        JPanel card = new JPanel(new BorderLayout(0, 10));
-        Theme.card(card);
+        JPanel card = new JPanel(new BorderLayout(10, 8));
+        card.setBackground(new Color(0xFA, 0xF5, 0xE9));
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0x92, 0x72, 0x53), 1),
+                Theme.pad(10, 12, 10, 12)));
+        card.setPreferredSize(new Dimension(100, 235));
 
-        // 标题区
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        eventTitle = new JLabel("自由时间");
-        eventTitle.setFont(new Font("Microsoft YaHei", Font.BOLD, 18));
-        eventTitle.setForeground(Theme.TEXT);
+        eventArt = new EventArtStrip();
+        eventArt.setPreferredSize(new Dimension(130, 92));
+
+        JPanel heading = new JPanel();
+        heading.setOpaque(false);
+        heading.setLayout(new BoxLayout(heading, BoxLayout.Y_AXIS));
+        eventTitle = new JTextArea("自由时间");
+        eventTitle.setEditable(false);
+        eventTitle.setOpaque(false);
+        eventTitle.setLineWrap(true);
+        eventTitle.setWrapStyleWord(true);
+        eventTitle.setFont(new Font("Georgia", Font.BOLD, 18));
+        eventTitle.setForeground(new Color(0x2B, 0x3F, 0x37));
         eventTitle.setAlignmentX(LEFT_ALIGNMENT);
-        // 允许横向撑满：否则 JLabel 会保持第一段短标题（“自由时间”）算出来的宽度，
-        // 换成“Simulation Day 1：研究展示准备”这种长标题时就被截成 “Simul...”
-        eventTitle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
-        eventTitle.setPreferredSize(new Dimension(400, 28));
+        eventTitle.setBorder(BorderFactory.createEmptyBorder());
+        eventTitle.setRows(2);
+        eventTitle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        eventTitle.setPreferredSize(new Dimension(280, 40));
         eventSubtitle = new JLabel(" ");
-        eventSubtitle.setFont(Theme.SMALL);
-        eventSubtitle.setForeground(Theme.MUTED);
+        eventSubtitle.setFont(Theme.TINY);
+        eventSubtitle.setForeground(new Color(0x8E, 0x76, 0x58));
         eventSubtitle.setAlignmentX(LEFT_ALIGNMENT);
-        eventSubtitle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
-        head.add(eventTitle);
-        head.add(Box.createVerticalStrut(4));
-        head.add(eventSubtitle);
+        heading.add(eventTitle);
+        heading.add(Box.createVerticalStrut(2));
+        heading.add(eventSubtitle);
 
-        // 正文
+        JPanel artAndHeading = new JPanel(new BorderLayout(10, 0));
+        artAndHeading.setOpaque(false);
+        artAndHeading.add(eventArt, BorderLayout.WEST);
+        artAndHeading.add(heading, BorderLayout.CENTER);
+
         eventBody = new JTextArea();
         eventBody.setEditable(false);
         eventBody.setLineWrap(true);
         eventBody.setWrapStyleWord(true);
-        eventBody.setFont(Theme.BODY);
+        eventBody.setFont(Theme.SMALL);
         eventBody.setForeground(Theme.TEXT);
-        /*
-         * 正文区给一点浅灰底：文字短的时候留白落在“文本框”里，
-         * 一眼就知道那是等着被填满的叙述区，而不是界面漏画了什么。
-         */
-        eventBody.setBackground(Theme.CARD_ALT);
-        eventBody.setBorder(Theme.pad(10, 12, 10, 12));
-        eventBody.setRows(6);
-
+        eventBody.setBackground(new Color(0xF4, 0xEE, 0xE0));
+        eventBody.setBorder(Theme.pad(7, 9, 7, 9));
         JScrollPane bodyScroll = new JScrollPane(eventBody);
         bodyScroll.setBorder(BorderFactory.createEmptyBorder());
-        bodyScroll.setBackground(Theme.CARD_ALT);
-        bodyScroll.getViewport().setBackground(Theme.CARD_ALT);
-        bodyScroll.getVerticalScrollBar().setUnitIncrement(16);
+        bodyScroll.getViewport().setBackground(new Color(0xF4, 0xEE, 0xE0));
+        bodyScroll.setPreferredSize(new Dimension(100, 78));
 
-        // 选项
-        optionPanel = new JPanel();
+        optionPanel = new JPanel(new GridLayout(0, 1, 0, 5));
         optionPanel.setOpaque(false);
-        optionPanel.setLayout(new BoxLayout(optionPanel, BoxLayout.Y_AXIS));
-        optionPanel.setBorder(Theme.pad(6, 0, 0, 0));
 
-        /*
-         * 正文与选项要“挨着”：如果把选项放在卡片最底部的 SOUTH，
-         * 卡片一旦被窗口拉高，按钮就会飘到很远的下方，和上面的文字脱节。
-         * 所以用一个纵向 BoxLayout 的中间面板，先放正文（给一个高度上限），
-         * 紧接着放选项，剩下的空白沉到卡片底部。
-         */
-        JPanel body = new JPanel();
-        body.setOpaque(false);
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        bodyScroll.setAlignmentX(LEFT_ALIGNMENT);
-        bodyScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 300));
-        bodyScroll.setPreferredSize(new Dimension(100, 220));
-        optionPanel.setAlignmentX(LEFT_ALIGNMENT);
-        body.add(bodyScroll);
+        JPanel main = new JPanel(new BorderLayout(0, 7));
+        main.setOpaque(false);
+        main.add(artAndHeading, BorderLayout.NORTH);
+        main.add(bodyScroll, BorderLayout.CENTER);
+        main.add(optionPanel, BorderLayout.SOUTH);
 
-        // 选项区：上面加一条浅色分隔线，让“文字”和“按钮”看起来是两个区
-        optionPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER),
-                Theme.pad(10, 0, 0, 0)));
-
-        card.add(head, BorderLayout.NORTH);
-        card.add(body, BorderLayout.CENTER);
-        card.add(optionPanel, BorderLayout.SOUTH);
+        card.add(main, BorderLayout.CENTER);
         return card;
     }
 
-    /** 右下角“最近发生”。 */
-    private JPanel buildHistoryCard() {
-        JPanel card = new JPanel(new BorderLayout(0, 4));
-        card.setBackground(Theme.CARD);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER),
-                Theme.pad(8, 12, 8, 12)));
-        JLabel title = new JLabel("最近发生");
-        title.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
-        title.setForeground(Theme.MUTED);
+    private JPanel buildBottomBar() {
+        JPanel bar = new JPanel(new BorderLayout(8, 0));
+        bar.setBackground(new Color(0xF8, 0xF2, 0xE5));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xC9, 0xC1, 0xAE)),
+                Theme.pad(6, 10, 6, 10)));
+        bar.setPreferredSize(new Dimension(100, 46));
 
-        historyArea = new JTextArea();
-        historyArea.setEditable(false);
-        historyArea.setFont(Theme.SMALL);
-        historyArea.setForeground(Theme.MUTED);
-        historyArea.setBackground(Theme.CARD);
-        historyArea.setLineWrap(true);
-        historyArea.setWrapStyleWord(true);
-        historyArea.setRows(4);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 7, 0));
+        left.setOpaque(false);
+        JButton inventory = chipButton("INVENTORY");
+        inventory.addActionListener(e -> showInventory());
+        JButton character = chipButton("CHARACTER");
+        character.addActionListener(e -> showCharacter());
+        JButton schedule = chipButton("SCHEDULE");
+        schedule.addActionListener(e -> showSchedule());
+        left.add(inventory);
+        left.add(character);
+        left.add(schedule);
 
-        JScrollPane scroll = new JScrollPane(historyArea);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getViewport().setBackground(Theme.CARD);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        notificationLabel = new JLabel("No new notifications");
+        notificationLabel.setFont(Theme.TINY);
+        notificationLabel.setForeground(new Color(0x7B, 0x6F, 0x5C));
+        scheduleLabel = new JLabel("TURN-BASED · actions advance time");
+        scheduleLabel.setFont(Theme.TINY);
+        scheduleLabel.setForeground(new Color(0x7B, 0x6F, 0x5C));
+        scheduleLabel.setHorizontalAlignment(JLabel.RIGHT);
 
-        card.add(title, BorderLayout.NORTH);
-        card.add(scroll, BorderLayout.CENTER);
-        return card;
+        bar.add(left, BorderLayout.WEST);
+        bar.add(notificationLabel, BorderLayout.CENTER);
+        bar.add(scheduleLabel, BorderLayout.EAST);
+        return bar;
     }
 
-    // =====================================================================
-    //  刷新（每次玩家操作后调用一次）
-    // =====================================================================
+    private JButton chipButton(String text) {
+        JButton b = new JButton(text);
+        b.setFont(new Font("Avenir Next", Font.BOLD, 11));
+        b.setForeground(new Color(0x4D, 0x69, 0x5D));
+        b.setBackground(new Color(0xE5, 0xEB, 0xDF));
+        b.setOpaque(true);
+        b.setFocusPainted(false);
+        b.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xC7, 0xD1, 0xC2)),
+                Theme.pad(4, 8, 4, 8)));
+        b.setCursor(new java.awt.Cursor(java.awt.Cursor.HAND_CURSOR));
+        return b;
+    }
+
+    /**
+     * Start a task from the left panel.
+     *
+     * If the task belongs somewhere else, the student first walks there. The
+     * work event opens only after travel time has been applied by the engine.
+     */
+    private void startTask(Task task) {
+        GameEngine engine = frame.getEngine();
+        if (engine.getPhase() != GameEngine.PHASE_FREE
+                || mapPanel.isBusy() || !task.canWork()) {
+            return;
+        }
+        Location location = LocationLibrary.locationForTask(task.getId());
+        if (mapPanel.getCurrentLocation().getId().equals(location.getId())) {
+            engine.selectTask(task.getId());
+            refreshAll();
+            return;
+        }
+        mapPanel.walkTo(location, new Runnable() {
+            public void run() {
+                frame.getEngine().selectTask(task.getId());
+                refreshAll();
+            }
+        });
+        refreshAll();
+    }
+
+    /** Called by LocationPanel when the player chooses a visible activity. */
+    public void startLocationActivity(LocationActivity activity) {
+        GameEngine engine = frame.getEngine();
+        if (engine.getPhase() != GameEngine.PHASE_FREE || mapPanel.isBusy()) {
+            return;
+        }
+        if (activity.usesTask()) {
+            Task task = engine.getState().getTask(activity.getTaskId());
+            if (task != null && task.canWork()) {
+                engine.selectTask(activity.getTaskId());
+            }
+        } else if (engine.canStartAction(activity.getEventId())) {
+            engine.selectAction(activity.getEventId());
+        }
+        refreshAll();
+    }
+
+    /**
+     * Refresh every component from the engine.
+     *
+     * A new GameState means MainFrame started a new week, so the map also
+     * returns to the dormitory at that point.
+     */
     public void refreshAll() {
         GameEngine engine = frame.getEngine();
         if (engine.getPhase() == GameEngine.PHASE_ENDED) {
             frame.showEnding();
             return;
         }
-        week7.model.GameState state = engine.getState();
 
-        timeLabel.setText(engine.getTimeText());
-        nextLabel.setText("下一安排：" + engine.getNextScheduleText());
-
-        academicBar.updateValue(state.stats.getAcademic());
-        stressBar.updateValue(state.stats.getStress());
-        energyBar.updateValue(state.stats.getEnergy());
-        lifeBar.updateValue(state.stats.getLife());
-        healthBar.updateValue(state.stats.getHealth());
-        moneyBar.updateMoney(state.stats.getMoney());
-
-        refreshTodo(engine);
-        refreshEvent(engine);
-        refreshHistory(state);
-
-        // “接下来”：最多列 4 条，超出的靠滚动
-        StringBuilder up = new StringBuilder();
-        ArrayList<String> items = engine.getUpcomingSchedule(4);
-        if (items.isEmpty()) {
-            up.append("本周没有更多固定安排了");
-        } else {
-            for (int i = 0; i < items.size(); i++) {
-                up.append(items.get(i)).append('\n');
-            }
+        if (displayedState != engine.getState()) {
+            displayedState = engine.getState();
+            mapPanel.resetToStart();
         }
-        upcomingArea.setText(up.toString());
-        upcomingArea.setCaretPosition(0);
-
-        /*
-         * 文字变化不会自动触发重新布局：
-         * 标题从“自由时间”变成“Simulation Day 1：研究展示准备”之后，
-         * 如果不再排一次版，JLabel 还用旧宽度，长标题就被截断成 “Simul...”。
-         * 每次刷新最后统一 revalidate + repaint，界面才是“所见即所得”。
-         */
+        GameState state = engine.getState();
+        hud.setEngine(engine);
+        refreshProfile(state);
+        refreshTodo(engine);
+        Location location = mapPanel.isBusy()
+                ? mapPanel.getSelectedLocation() : mapPanel.getCurrentLocation();
+        locationPanel.refresh(location);
+        refreshEvent(engine);
+        refreshBottom(state);
+        mapPanel.repaint();
         revalidate();
         repaint();
     }
 
-    /** 重建左栏。 */
+    private void refreshProfile(GameState state) {
+        roleLabel.setText(roleText(state));
+        String status;
+        if (state.stats.getStress() >= 75) {
+            status = "Running on adrenaline";
+        } else if (state.stats.getEnergy() <= 25) {
+            status = "Running on very little sleep";
+        } else if (state.stats.getLife() >= 70) {
+            status = "Life is feeling balanced";
+        } else {
+            status = "Finding a rhythm";
+        }
+        statusLabel.setText(status);
+
+        StringBuilder goals = new StringBuilder();
+        int shown = 0;
+        ArrayList<Task> tasks = frame.getEngine().visibleTasks();
+        for (int i = 0; i < tasks.size() && shown < 3; i++) {
+            Task task = tasks.get(i);
+            if (task.canWork()) {
+                goals.append("• ").append(shorten(task.getName(), 25)).append('\n');
+                shown++;
+            }
+        }
+        if (goals.length() == 0) {
+            goals.append("• Take care of yourself\n• Check the next schedule");
+        }
+        goalArea.setText(goals.toString());
+    }
+
     private void refreshTodo(GameEngine engine) {
-        taskButtons.clear();
-        actionButtons.clear();
         todoPanel.removeAll();
-
-        JLabel todoTitle = new JLabel("Todo List");
-        todoTitle.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
-        todoTitle.setForeground(Theme.MUTED);
-        todoTitle.setAlignmentX(LEFT_ALIGNMENT);
-        todoTitle.setBorder(Theme.pad(6, 6, 6, 6));
-        todoPanel.add(todoTitle);
-
+        taskButtons.clear();
         ArrayList<Task> tasks = engine.visibleTasks();
         for (int i = 0; i < tasks.size(); i++) {
             todoPanel.add(buildTaskCard(tasks.get(i), engine));
             todoPanel.add(Box.createVerticalStrut(6));
         }
         if (tasks.isEmpty()) {
-            JLabel empty = new JLabel("（现在没有待办任务）");
+            JLabel empty = new JLabel("No active tasks");
             empty.setFont(Theme.SMALL);
             empty.setForeground(Theme.MUTED);
-            empty.setAlignmentX(LEFT_ALIGNMENT);
-            empty.setBorder(Theme.pad(2, 8, 8, 8));
+            empty.setBorder(Theme.pad(8, 6, 8, 6));
             todoPanel.add(empty);
-        } else if (tasks.size() < 4) {
-            // 任务少的时候左栏会空一块，用一句说明把它填上，
-            // 顺便告诉玩家“任务不是一开始就全给你”的规则
-            JLabel tip = new JLabel("任务会随着上课、事件和身份逐渐出现");
-            tip.setFont(Theme.TINY);
-            // 用 Theme.MUTED 而不是更浅的灰：对比度算下来要 ≥ 4.5:1 才看得清
-            tip.setForeground(Theme.MUTED);
-            tip.setAlignmentX(LEFT_ALIGNMENT);
-            tip.setBorder(Theme.pad(10, 10, 0, 8));
-            todoPanel.add(tip);
         }
-
-        // 自由行动区单独一块（固定在左栏底部），每次刷新按当前状态重建
-        actionPanel.removeAll();
-        actionButtons.clear();
-        ArrayList<EventDefinition> actions = engine.freeActions();
-        for (int i = 0; i < actions.size(); i++) {
-            final EventDefinition action = actions.get(i);
-            JButton b = Theme.button(action.getName());
-            b.setFont(Theme.SMALL);
-            b.setPreferredSize(new Dimension(120, 30));
-            // 只有自由时间才能做别的事；事件处理中把按钮禁掉，防止“同时做两件事”
-            b.setEnabled(engine.getPhase() == GameEngine.PHASE_FREE);
-            b.addActionListener(e -> {
-                frame.getEngine().selectAction(action.getId());
-                refreshAll();
-            });
-            actionButtons.add(b);
-            actionPanel.add(b);
-        }
-        actionPanel.revalidate();
-        actionPanel.repaint();
-
         todoPanel.revalidate();
         todoPanel.repaint();
     }
 
-    /** 一张任务卡片：任务名 + 状态行 + 进度条 + 质量条。 */
     private JPanel buildTaskCard(Task task, GameEngine engine) {
-        boolean canClick = engine.getPhase() == GameEngine.PHASE_FREE && task.canWork();
+        boolean free = engine.getPhase() == GameEngine.PHASE_FREE
+                && !mapPanel.isBusy();
+        boolean canClick = free && task.canWork();
+        Location where = LocationLibrary.locationForTask(task.getId());
 
         JPanel card = new JPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(Theme.CARD);
+        card.setBackground(new Color(0xF8, 0xF2, 0xE5));
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(canClick ? Theme.BORDER : new Color(0xEE, 0xEC, 0xE6)),
-                Theme.pad(8, 10, 8, 10)));
+                BorderFactory.createLineBorder(new Color(0xD2, 0xC8, 0xB4)),
+                Theme.pad(7, 8, 7, 8)));
         card.setAlignmentX(LEFT_ALIGNMENT);
-        // 高度按内容算：上下内边距 16 + 任务名 24 + 2 + 状态行 15 + 5 + 条 5 + 3 + 条 5 = 75，
-        // 留 5px 余量防止字体替换后按钮被压扁（压到 19px 就不好点了）
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 84));
-        card.setPreferredSize(new Dimension(280, 84));
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 82));
 
-        JButton name = new JButton(task.getName());
-        name.setFont(Theme.BODY);
-        name.setForeground(canClick ? Theme.TEXT : Theme.MUTED);
-        name.setBackground(canClick ? Theme.CARD : Theme.CARD_ALT);
-        name.setOpaque(true);
-        name.setFocusPainted(false);
-        name.setHorizontalAlignment(JButton.LEFT);
-        name.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-        name.setAlignmentX(LEFT_ALIGNMENT);
-        name.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
-        name.setPreferredSize(new Dimension(200, 24));
-        name.setEnabled(canClick);
+        JButton button = new JButton(shorten(task.getName(), 20));
+        button.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
+        button.setForeground(canClick ? Theme.TEXT : Theme.MUTED);
+        button.setBackground(new Color(0xF8, 0xF2, 0xE5));
+        button.setOpaque(true);
+        button.setFocusPainted(false);
+        button.setHorizontalAlignment(JButton.LEFT);
+        button.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
+        button.setEnabled(canClick);
+        button.setToolTipText(task.getName() + " · " + task.statusText()
+                + " · " + where.getName());
         if (canClick) {
-            name.setCursor(new java.awt.Cursor(java.awt.Cursor.HAND_CURSOR));
+            button.setCursor(new java.awt.Cursor(java.awt.Cursor.HAND_CURSOR));
         }
-        name.addActionListener(e -> {
-            engine.selectTask(task.getId());
-            refreshAll();
-        });
-        taskButtons.add(name);
+        button.addActionListener(e -> startTask(task));
+        taskButtons.add(button);
 
-        JLabel status = new JLabel("进度 " + task.getProgress() + "%　质量 "
-                + task.getQuality() + "%　·　" + task.statusText());
-        status.setFont(Theme.TINY);
-        status.setForeground(canClick ? Theme.ACCENT : Theme.MUTED);
-        status.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel meta = new JLabel(where.getShortName() + "  ·  P "
+                + task.getProgress() + "  ·  Q " + task.getQuality());
+        meta.setFont(new Font("Avenir Next", Font.PLAIN, 11));
+        meta.setForeground(canClick ? new Color(0x4F, 0x72, 0x63) : Theme.MUTED);
+        meta.setAlignmentX(LEFT_ALIGNMENT);
 
-        JProgressBar progress = thinBar(task.getProgress(), Theme.ACCENT);
-        JProgressBar quality = thinBar(task.getQuality(), Theme.OK);
+        JProgressBar progress = thinBar(task.getProgress(), new Color(0x5F, 0x8B, 0x73));
+        JProgressBar quality = thinBar(task.getQuality(), new Color(0xC3, 0x91, 0x65));
 
-        card.add(name);
-        card.add(Box.createVerticalStrut(2));
-        card.add(status);
-        card.add(Box.createVerticalStrut(5));
-        card.add(progress);
+        card.add(button);
         card.add(Box.createVerticalStrut(3));
+        card.add(meta);
+        card.add(Box.createVerticalStrut(4));
+        card.add(progress);
+        card.add(Box.createVerticalStrut(2));
         card.add(quality);
         return card;
     }
@@ -522,51 +467,54 @@ public class GamePanel extends JPanel {
         JProgressBar bar = new JProgressBar(0, 100);
         bar.setValue(value);
         bar.setForeground(color);
-        bar.setBackground(Theme.TRACK);
+        bar.setBackground(new Color(0xDE, 0xD8, 0xCA));
         bar.setBorderPainted(false);
         bar.setStringPainted(false);
-        bar.setPreferredSize(new Dimension(100, 5));
-        bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 5));
+        bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 4));
+        bar.setPreferredSize(new Dimension(100, 4));
         bar.setAlignmentX(LEFT_ALIGNMENT);
         return bar;
     }
 
-    /** 右栏：事件标题、正文与按钮。 */
     private void refreshEvent(GameEngine engine) {
-        eventTitle.setText(engine.getEventTitle() == null ? "自由时间" : engine.getEventTitle());
-        eventBody.setText(engine.getEventBody() == null ? "" : engine.getEventBody());
-        eventBody.setCaretPosition(0);
-
-        if (engine.getPhase() == GameEngine.PHASE_OPTION) {
-            eventSubtitle.setText("请选择一个做法（结果不完全可控）");
-        } else if (engine.getPhase() == GameEngine.PHASE_RESULT) {
-            eventSubtitle.setText("这是刚才发生的事情");
-        } else {
-            eventSubtitle.setText("自由时间：点左边的任务继续准备，或做点别的事");
-        }
-
+        boolean show = engine.getPhase() == GameEngine.PHASE_OPTION
+                || engine.getPhase() == GameEngine.PHASE_RESULT;
+        eventCard.setVisible(show);
         optionPanel.removeAll();
         optionButtons.clear();
+        if (!show) {
+            eventCard.revalidate();
+            return;
+        }
+
+        eventTitle.setText(engine.getEventTitle() == null ? "Campus moment" : engine.getEventTitle());
+        eventBody.setText(engine.getEventBody() == null ? "" : engine.getEventBody());
+        eventBody.setCaretPosition(0);
+        if (engine.getPhase() == GameEngine.PHASE_OPTION) {
+            eventSubtitle.setText("MAKE A CHOICE · results are not fully predictable");
+        } else {
+            eventSubtitle.setText("WHAT HAPPENED · continue when you are ready");
+        }
+        eventArt.setImage(eventImage(engine), engine.getEventTitle());
 
         if (engine.getPhase() == GameEngine.PHASE_OPTION) {
             ArrayList<Option> options = engine.visibleOptions();
             for (int i = 0; i < options.size(); i++) {
                 final int index = i;
-                JButton b = Theme.optionButton(options.get(i).getText());
+                JButton b = new JButton(options.get(i).getText());
+                styleEventButton(b);
                 b.addActionListener(e -> {
-                    engine.selectOption(index);
+                    frame.getEngine().selectOption(index);
                     refreshAll();
                 });
                 optionButtons.add(b);
                 optionPanel.add(b);
-                optionPanel.add(Box.createVerticalStrut(8));
             }
-        } else if (engine.getPhase() == GameEngine.PHASE_RESULT) {
-            JButton cont = Theme.primaryButton("继续");
-            cont.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-            cont.setPreferredSize(new Dimension(160, 40));
+        } else {
+            JButton cont = new JButton("CONTINUE  →");
+            styleEventButton(cont);
             cont.addActionListener(e -> {
-                engine.continueAfterResult();
+                frame.getEngine().continueAfterResult();
                 refreshAll();
             });
             optionButtons.add(cont);
@@ -576,21 +524,182 @@ public class GamePanel extends JPanel {
         optionPanel.repaint();
     }
 
-    /** 右下角历史。 */
-    private void refreshHistory(week7.model.GameState state) {
-        StringBuilder sb = new StringBuilder();
-        Stack<String> history = state.history;
-        int shown = 0;
-        for (int i = history.size() - 1; i >= 0 && shown < 6; i--) {
-            sb.append(history.get(i)).append('\n');
-            shown++;
-        }
-        historyArea.setText(sb.toString());
-        historyArea.setCaretPosition(0);
+    private void styleEventButton(JButton button) {
+        button.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
+        button.setForeground(new Color(0x2D, 0x43, 0x39));
+        button.setBackground(new Color(0xFF, 0xFC, 0xF4));
+        button.setOpaque(true);
+        button.setFocusPainted(false);
+        button.setHorizontalAlignment(JButton.LEFT);
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xCF, 0xC2, 0xAB)),
+                Theme.pad(5, 10, 5, 10)));
+        button.setCursor(new java.awt.Cursor(java.awt.Cursor.HAND_CURSOR));
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
     }
 
-    // ---------- 给自动冒烟测试用（返回界面上真实的按钮，不是另造一套） ----------
+    private BufferedImage eventImage(GameEngine engine) {
+        String title = engine.getEventTitle() == null ? "" : engine.getEventTitle();
+        String lower = title.toLowerCase();
+        if (lower.contains("sleep") || lower.contains("bed") || lower.contains("睡")) {
+            return AssetLoader.load("events/night.png");
+        }
+        if (lower.contains("lecture") || lower.contains("simulation")
+                || lower.contains("presentation") || lower.contains("课堂")
+                || lower.contains("展示")) {
+            return AssetLoader.load("events/lecture.png");
+        }
+        if (lower.contains("friend") || lower.contains("dinner")
+                || lower.contains("club") || lower.contains("social")
+                || lower.contains("朋友") || lower.contains("社团")) {
+            return AssetLoader.load("events/social.png");
+        }
+        if (engine.getCurrentEvent() != null
+                && (engine.getCurrentEvent().getTriggerType() == EventDefinition.TASK_CLICK
+                || engine.getCurrentEvent().getTriggerType() == EventDefinition.ACTION_CLICK)) {
+            return AssetLoader.load("events/study.png");
+        }
+        return AssetLoader.load("events/lecture.png");
+    }
+
+    private void refreshBottom(GameState state) {
+        if (!state.history.isEmpty()) {
+            notificationLabel.setText(shorten(state.history.peek(), 48));
+        }
+        scheduleLabel.setText("NEXT · " + frame.getEngine().getNextScheduleText());
+    }
+
+    private void showInventory() {
+        String message = "Notebook and laptop\nStudent card\nHalf a bag of coffee beans\n"
+                + "A slightly overdue library book";
+        showInfo("Week 7 carry-on", message);
+    }
+
+    private void showCharacter() {
+        GameState state = frame.getEngine().getState();
+        String message = "Lin Zhixia · " + roleText(state)
+                + "\n\nAcademic " + state.stats.getAcademic()
+                + "\nStress " + state.stats.getStress()
+                + "\nEnergy " + state.stats.getEnergy()
+                + "\nLife " + state.stats.getLife()
+                + "\nHealth " + state.stats.getHealth()
+                + "\nMoney ¥" + state.stats.getMoney();
+        showInfo("Character", message);
+    }
+
+    private void showSchedule() {
+        ArrayList<String> items = frame.getEngine().getUpcomingSchedule(8);
+        StringBuilder message = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            message.append("• ").append(items.get(i)).append('\n');
+        }
+        if (items.isEmpty()) {
+            message.append("No more fixed events this week.");
+        }
+        showInfo("Week schedule", message.toString());
+    }
+
+    private void showInfo(String title, String message) {
+        javax.swing.JOptionPane.showMessageDialog(this, message, title,
+                javax.swing.JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private String roleText(GameState state) {
+        if (state.hasRole("ta")) return "STATS102 Teaching Assistant";
+        if (state.hasRole("research")) return "Student researcher";
+        if (state.hasRole("club")) return "Student club organizer";
+        if (state.hasRole("competition")) return "Case competition member";
+        return "Second-year student";
+    }
+
+    private String shorten(String text, int limit) {
+        if (text == null) {
+            return "";
+        }
+        if (text.length() <= limit) {
+            return text;
+        }
+        return text.substring(0, limit - 1) + "…";
+    }
+
+    public CampusMapPanel getMapPanel() { return mapPanel; }
+    public LocationPanel getLocationPanel() { return locationPanel; }
     public ArrayList<JButton> getTaskButtons() { return taskButtons; }
-    public ArrayList<JButton> getActionButtons() { return actionButtons; }
+    public ArrayList<JButton> getActionButtons() {
+        actionButtons.clear();
+        actionButtons.addAll(locationPanel.getActivityButtons());
+        return actionButtons;
+    }
     public ArrayList<JButton> getOptionButtons() { return optionButtons; }
+
+    /** Small student portrait illustrated with Java2D. */
+    private static class PortraitPanel extends JPanel {
+        private BufferedImage image = AssetLoader.load("characters/student_portrait.png");
+
+        PortraitPanel() {
+            setOpaque(true);
+            setBackground(new Color(0xD9, 0xE4, 0xD5));
+        }
+
+        public void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.clip(new java.awt.geom.RoundRectangle2D.Float(
+                    0, 0, getWidth(), getHeight(), 14, 14));
+            if (image == null) {
+                AssetLoader.drawFallback(g, 0, 0, getWidth(), getHeight(), "LIN");
+            } else {
+                double scale = Math.max(getWidth() / (double) image.getWidth(),
+                        getHeight() / (double) image.getHeight());
+                int w = (int) Math.ceil(image.getWidth() * scale);
+                int h = (int) Math.ceil(image.getHeight() * scale);
+                g.drawImage(image, (getWidth() - w) / 2,
+                        (getHeight() - h) / 2, w, h, null);
+            }
+            g.dispose();
+        }
+    }
+
+    /** Image strip in the event card, with a decorative fallback. */
+    private static class EventArtStrip extends JPanel {
+        private BufferedImage image;
+        private String caption = "CAMPUS";
+
+        EventArtStrip() {
+            setOpaque(true);
+            setBackground(new Color(0xD4, 0xE0, 0xD4));
+        }
+
+        void setImage(BufferedImage image, String title) {
+            this.image = image;
+            this.caption = title == null ? "CAMPUS" : title;
+            repaint();
+        }
+
+        public void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.clip(new java.awt.geom.RoundRectangle2D.Float(
+                    0, 0, getWidth(), getHeight(), 14, 14));
+            if (image == null) {
+                AssetLoader.drawFallback(g, 0, 0, getWidth(), getHeight(), "DKU");
+            } else {
+                double scale = Math.max(getWidth() / (double) image.getWidth(),
+                        getHeight() / (double) image.getHeight());
+                int w = (int) Math.ceil(image.getWidth() * scale);
+                int h = (int) Math.ceil(image.getHeight() * scale);
+                g.drawImage(image, (getWidth() - w) / 2,
+                        (getHeight() - h) / 2, w, h, null);
+            }
+            g.dispose();
+        }
+    }
 }

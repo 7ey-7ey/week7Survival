@@ -3,6 +3,7 @@ package week7;
 import week7.content.BackgroundLibrary;
 import week7.content.ContentLibrary;
 import week7.content.EventLibrary;
+import week7.content.LocationLibrary;
 import week7.content.ScheduleLibrary;
 import week7.content.TaskLibrary;
 import week7.ui.MainFrame;
@@ -28,6 +29,8 @@ public class App {
     public static void main(String[] args) {
         // 1) 内容自检（只在启动时做一次，很便宜）
         ContentLibrary.validate(EventLibrary.all(), TaskLibrary.all(), ScheduleLibrary.all());
+        ContentLibrary.validateLocations(LocationLibrary.all(),
+                EventLibrary.all(), TaskLibrary.all());
         // 2) 载入背景库（顺手确认它构造得没问题）
         BackgroundLibrary.all();
 

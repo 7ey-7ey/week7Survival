@@ -1,6 +1,7 @@
 package week7.test;
 
 import week7.engine.GameEngine;
+import week7.content.LocationLibrary;
 import week7.ui.GamePanel;
 import week7.ui.MainFrame;
 import week7.ui.Theme;
@@ -48,6 +49,22 @@ public class UiSmoke {
                 GameEngine engine = frame.getEngine();
                 println("开局：" + engine.getTimeText() + " 阶段=" + phaseName(engine.getPhase()));
 
+                // Exercise a real map destination. The test thread cannot wait
+                // for a Timer, so it uses the panel's documented test shortcut.
+                toFree(engine);
+                int timeBeforeWalk = engine.getState().time;
+                panel.getMapPanel().walkTo(LocationLibrary.find("library"), null);
+                panel.getMapPanel().finishMovementForTest();
+                println("地图移动：Dormitory → Library，耗时 "
+                        + (engine.getState().time - timeBeforeWalk)
+                        + " 分钟，当前位置="
+                        + panel.getMapPanel().getCurrentLocation().getName());
+                boolean mapOk = "library".equals(
+                        panel.getMapPanel().getCurrentLocation().getId())
+                        && engine.getState().time > timeBeforeWalk;
+                println(mapOk ? "[PASS] 地图点击与行走时间已接入引擎"
+                        : "[FAIL] 地图移动没有推进引擎时间或位置");
+
                 int clicks = 0;
                 List<String> trail = new ArrayList<String>();
                 int guard = 0;
@@ -84,6 +101,15 @@ public class UiSmoke {
 
     /** 按当前阶段点一个合适的真实按钮，返回点了哪个。 */
     private static String step(GamePanel panel, GameEngine engine) {
+        /*
+         * A task click may first start a campus walk. A real player waits for
+         * the Swing Timer, but this smoke test runs inside one event-thread
+         * callback, so it must advance the sprite immediately before continuing.
+         */
+        if (panel.getMapPanel().isBusy()) {
+            panel.getMapPanel().finishMovementForTest();
+            return "finish campus walk";
+        }
         if (engine.getPhase() == GameEngine.PHASE_OPTION) {
             return clickFirst(panel.getOptionButtons());
         }
@@ -102,12 +128,24 @@ public class UiSmoke {
         // 没有可做的任务就休息
         ArrayList<javax.swing.JButton> actions = panel.getActionButtons();
         for (int i = 0; i < actions.size(); i++) {
-            if (actions.get(i).isEnabled() && "短休息".equals(actions.get(i).getText())) {
+            if (actions.get(i).isEnabled()) {
+                String text = actions.get(i).getText();
                 actions.get(i).doClick();
-                return "短休息";
+                return text;
             }
         }
-        return actions.isEmpty() ? null : null;
+        /*
+         * It is possible for every task to be READY while a fixed event is due
+         * at the current minute. Walking is still a legal free-time action and
+         * gives the engine its next chance to apply that schedule.
+         */
+        String currentId = panel.getMapPanel().getCurrentLocation().getId();
+        String destinationId = currentId.equals("dorm") ? "library" : "dorm";
+        panel.getMapPanel().walkTo(LocationLibrary.find(destinationId), null);
+        if (panel.getMapPanel().isBusy()) {
+            return "walk to " + destinationId;
+        }
+        return null;
     }
 
     private static String clickFirst(ArrayList<javax.swing.JButton> buttons) {
@@ -119,6 +157,21 @@ public class UiSmoke {
             }
         }
         return null;
+    }
+
+    private static void toFree(GameEngine engine) {
+        int guard = 0;
+        while (engine.getPhase() != GameEngine.PHASE_FREE
+                && engine.getPhase() != GameEngine.PHASE_ENDED && guard < 100) {
+            guard++;
+            if (engine.getPhase() == GameEngine.PHASE_OPTION) {
+                engine.selectOption(0);
+            } else if (engine.getPhase() == GameEngine.PHASE_RESULT) {
+                engine.continueAfterResult();
+            } else {
+                break;
+            }
+        }
     }
 
     private static boolean clickByText(java.awt.Container root, String text) {

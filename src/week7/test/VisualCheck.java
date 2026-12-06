@@ -136,6 +136,11 @@ public class VisualCheck {
     }
 
     private static void walk(Component c, Container root, int depth) {
+        // Hidden CardLayout pages and hidden event overlays still have visible
+        // children. They are not on screen, so their zero bounds are irrelevant.
+        if (!c.isShowing()) {
+            return;
+        }
         if (c.isVisible()) {
             inspect(c, root);
             if (c instanceof Container) {

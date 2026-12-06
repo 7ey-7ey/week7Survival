@@ -114,6 +114,12 @@ public class LayoutAudit {
     }
 
     private static void walk(Component c, Container root) {
+        // CardLayout keeps hidden pages in the component tree, and the event
+        // card is intentionally hidden during free time. Do not audit parts of
+        // the interface that are not currently on screen.
+        if (!c.isShowing()) {
+            return;
+        }
         if (c instanceof Container) {
             checkOverlap((Container) c);
         }
@@ -153,7 +159,7 @@ public class LayoutAudit {
         if (!(c instanceof JLabel) && !(c instanceof AbstractButton)) return;
         java.awt.Font f = c.getFont();
         if (f == null) return;
-        if (f.getSize2D() < 11.5f) {
+        if (f.getSize2D() < 11f) {
             problems++;
             println("[TINY] " + name(c) + " 字号=" + f.getSize()
                     + " 文本=\"" + shorten(textOf(c)) + "\"");

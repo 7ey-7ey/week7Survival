@@ -73,6 +73,10 @@ public class EventLibrary {
         list.add(eatEvent());
         list.add(funEvent());
         list.add(socialEvent());
+        list.add(gymActivity());
+        list.add(readActivity());
+        list.add(cafeActivity());
+        list.add(breatheActivity());
 
         // =================================================================
         // 三、固定日程对应的事件
@@ -277,6 +281,61 @@ public class EventLibrary {
         go.outcome(new Outcome("NORMAL", 100, "聊了两个小时，心情明显好了。", 120)
                 .change("money", -60).change("stress", -10).change("life", 15).change("energy", -8));
         e.option(go);
+        return e;
+    }
+
+    /**
+     * A location-only action for the Gym. It uses the same Event -> Option ->
+     * Outcome path as every other activity, so movement does not create a
+     * second rules system.
+     */
+    private static EventDefinition gymActivity() {
+        EventDefinition e = new EventDefinition("E_LOCATION_GYM", "校园训练",
+                "你走进健身房，跑步机和器械的嗡嗡声把课程压力暂时隔在门外。",
+                EventDefinition.ACTION_CLICK);
+        Option train = new Option("TRAIN", "完成一组轻松训练（45 分钟）");
+        train.outcome(new Outcome("NORMAL", 100, "出汗之后，脑子确实清楚了。", 45)
+                .change("energy", -12).change("health", 7)
+                .change("stress", -7).change("life", 4));
+        e.option(train);
+        return e;
+    }
+
+    /** Library pleasure reading: a small life gain that does not affect tasks. */
+    private static EventDefinition readActivity() {
+        EventDefinition e = new EventDefinition("E_LOCATION_READ", "随手读一本书",
+                "你在书架之间慢慢走，最后拿起一本和课程无关的书。",
+                EventDefinition.ACTION_CLICK);
+        Option read = new Option("READ", "读四十分钟");
+        read.outcome(new Outcome("NORMAL", 100, "你读了几章，心里安静了一点。", 40)
+                .change("energy", -3).change("stress", -5).change("life", 4));
+        e.option(read);
+        return e;
+    }
+
+    /** A cheap dining-hall pause, available even when a full meal is too expensive. */
+    private static EventDefinition cafeActivity() {
+        EventDefinition e = new EventDefinition("E_LOCATION_CAFE", "买杯热饮坐一会儿",
+                "你端着热饮找了一个靠窗的位置，看了一会儿来来往往的人。",
+                EventDefinition.ACTION_CLICK);
+        Option coffee = new Option("BUY", "热饮与二十五分钟（约 ¥18）");
+        coffee.require(Condition.num("stat.money", Condition.GTE, 18));
+        coffee.outcome(new Outcome("NORMAL", 100, "热饮和短暂的安静让你缓过来了。", 25)
+                .change("money", -18).change("energy", 4)
+                .change("stress", -4).change("life", 3));
+        e.option(coffee);
+        return e;
+    }
+
+    /** A short outdoor pause without spending money. */
+    private static EventDefinition breatheActivity() {
+        EventDefinition e = new EventDefinition("E_LOCATION_BREATHE", "在草坪边坐一会儿",
+                "你在草坪边坐下，风从树梢穿过去，手机暂时留在口袋里。",
+                EventDefinition.ACTION_CLICK);
+        Option sit = new Option("SIT", "安静地坐二十分钟");
+        sit.outcome(new Outcome("NORMAL", 100, "你没有做什么，但感觉好了一些。", 20)
+                .change("energy", 3).change("stress", -5).change("life", 2));
+        e.option(sit);
         return e;
     }
 

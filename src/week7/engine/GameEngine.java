@@ -11,6 +11,7 @@ import week7.model.ScheduleEntry;
 import week7.model.Stats;
 import week7.model.Task;
 import week7.model.TaskInit;
+import week7.model.TravelResult;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -446,7 +447,69 @@ public class GameEngine {
         if (phase != PHASE_FREE) {
             return;
         }
+        EventDefinition event = eventMap.get(eventId);
+        if (event == null || !eventHasAvailableOption(event)) {
+            return;
+        }
         loadEvent(eventId, null);
+    }
+
+    /**
+     * Consume the in-game time for walking between campus locations.
+     *
+     * The map animation calls this once, at the end of the walk. It never
+     * advances time once per animation frame. A class, deadline, or ending
+     * boundary can shorten the walk, and nextNode() then immediately applies
+     * the scheduled rule so moving around campus cannot bypass the timetable.
+     */
+    public TravelResult travel(int requestedMinutes) {
+        int planned = Math.max(1, requestedMinutes);
+        if (phase != PHASE_FREE) {
+            return new TravelResult(planned, 0, false, true);
+        }
+
+        int start = state.time;
+        int boundary = earliestBoundaryAfter(start);
+        int available = Math.max(0, boundary - start);
+        int used = Math.min(planned, available);
+        state.time = state.time + used;
+
+        boolean arrived = used == planned;
+        boolean interrupted = !arrived;
+        state.history.push("【" + getDayName(state.day()) + " "
+                + getClockText(state.minuteOfDay()) + "】步行 "
+                + used + " 分钟" + (arrived ? "，抵达校园目的地。" : "，被下一项安排打断。"));
+        while (state.history.size() > 40) {
+            state.history.remove(0);
+        }
+
+        randomRolled = false;
+        nextNode();
+        return new TravelResult(planned, used, arrived, interrupted);
+    }
+
+    /**
+     * Check whether an action is currently valid.
+     * The location panel uses this to disable activities whose money or role
+     * requirement is not met. The engine remains the source of truth.
+     */
+    public boolean canStartAction(String eventId) {
+        EventDefinition event = eventMap.get(eventId);
+        if (event == null || event.getTriggerType() != EventDefinition.ACTION_CLICK) {
+            return false;
+        }
+        return ConditionChecker.matchesAll(event.getConditions(), state)
+                && eventHasAvailableOption(event);
+    }
+
+    /** A choice must exist before an event is opened; otherwise the player could get stuck. */
+    private boolean eventHasAvailableOption(EventDefinition event) {
+        for (int i = 0; i < event.getOptions().size(); i++) {
+            if (ConditionChecker.matchesAll(event.getOptions().get(i).getConditions(), state)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // =====================================================================

@@ -2,6 +2,8 @@ package week7.content;
 
 import week7.model.Background;
 import week7.model.EventDefinition;
+import week7.model.Location;
+import week7.model.LocationActivity;
 import week7.model.ScheduleEntry;
 import week7.model.Task;
 
@@ -70,6 +72,39 @@ public class ContentLibrary {
             if (!eventMap.containsKey(s.getEventId())) {
                 throw new IllegalStateException("日程 " + s.getId() + " 引用了不存在的事件 "
                         + s.getEventId());
+            }
+        }
+    }
+
+    /**
+     * Check map content that is not part of the original three libraries.
+     * Every activity must point to a real task or event, so a typo in the map
+     * data fails at startup instead of creating a button that cannot work.
+     */
+    public static void validateLocations(ArrayList<Location> locations,
+                                         ArrayList<EventDefinition> events,
+                                         ArrayList<Task> tasks) {
+        HashMap<String, EventDefinition> eventMap = toEventMap(events);
+        HashMap<String, Task> taskMap = toTaskMap(tasks);
+        HashMap<String, Boolean> locationIds = new HashMap<String, Boolean>();
+        for (int i = 0; i < locations.size(); i++) {
+            Location location = locations.get(i);
+            if (locationIds.containsKey(location.getId())) {
+                throw new IllegalStateException("地点 ID 重复：" + location.getId());
+            }
+            locationIds.put(location.getId(), Boolean.TRUE);
+            for (int j = 0; j < location.getActivities().size(); j++) {
+                LocationActivity activity = location.getActivities().get(j);
+                if (activity.getTaskId() != null
+                        && !taskMap.containsKey(activity.getTaskId())) {
+                    throw new IllegalStateException("地点 " + location.getId()
+                            + " 引用了不存在的任务 " + activity.getTaskId());
+                }
+                if (activity.getEventId() != null
+                        && !eventMap.containsKey(activity.getEventId())) {
+                    throw new IllegalStateException("地点 " + location.getId()
+                            + " 引用了不存在的事件 " + activity.getEventId());
+                }
             }
         }
     }

@@ -39,7 +39,7 @@ public class MainFrame extends JFrame {
     private EndingPanel endingPanel;
 
     public MainFrame() {
-        setTitle("Week 7 Survival Trial — Can you survive Week 7 at DKU?");
+        setTitle("DKU Campus Life — Week 7 Survival Trial");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(new Dimension(1180, 760));
         setMinimumSize(new Dimension(1000, 700));

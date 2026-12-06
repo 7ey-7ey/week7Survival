@@ -35,19 +35,19 @@ import java.awt.event.MouseEvent;
 public class Theme {
 
     // ---------- 颜色 ----------
-    public static final Color BG = new Color(0xF6, 0xF5, 0xF2);        // 页面底色（暖白）
-    public static final Color CARD = Color.WHITE;                       // 卡片底色
-    public static final Color CARD_ALT = new Color(0xFB, 0xFA, 0xF7);   // 次级卡片（侧栏）
-    public static final Color BORDER = new Color(0xE2, 0xDF, 0xD8);     // 细边框
-    public static final Color TEXT = new Color(0x23, 0x25, 0x29);       // 正文
-    public static final Color MUTED = new Color(0x74, 0x72, 0x6C);      // 次要文字
-    public static final Color ACCENT = new Color(0x2D, 0x60, 0xA8);     // 主色
-    public static final Color ACCENT_HOVER = new Color(0x24, 0x50, 0x8D);
-    public static final Color ACCENT_SOFT = new Color(0xE8, 0xEF, 0xF9); // 主色淡底
-    public static final Color OK = new Color(0x3D, 0x8F, 0x6B);
-    public static final Color WARN = new Color(0xC0, 0x7A, 0x28);
-    public static final Color BAD = new Color(0xB2, 0x42, 0x3D);
-    public static final Color TRACK = new Color(0xEC, 0xEA, 0xE4);      // 进度条底槽
+    public static final Color BG = new Color(0xE7, 0xE1, 0xD3);        // 页面底色（暖灰）
+    public static final Color CARD = new Color(0xFB, 0xF7, 0xEC);       // 卡片底色
+    public static final Color CARD_ALT = new Color(0xF3, 0xED, 0xDF);   // 次级卡片（侧栏）
+    public static final Color BORDER = new Color(0xD1, 0xC7, 0xB4);     // 细边框
+    public static final Color TEXT = new Color(0x26, 0x37, 0x2F);       // 正文
+    public static final Color MUTED = new Color(0x70, 0x6F, 0x67);      // 次要文字
+    public static final Color ACCENT = new Color(0x3E, 0x6B, 0x5C);     // 森林绿主色
+    public static final Color ACCENT_HOVER = new Color(0x31, 0x55, 0x48);
+    public static final Color ACCENT_SOFT = new Color(0xE1, 0xEA, 0xE1); // 主色淡底
+    public static final Color OK = new Color(0x55, 0x8B, 0x70);
+    public static final Color WARN = new Color(0xB5, 0x7D, 0x3C);
+    public static final Color BAD = new Color(0xB8, 0x5F, 0x4D);
+    public static final Color TRACK = new Color(0xDE, 0xD8, 0xCA);      // 进度条底槽
 
     // ---------- 字体 ----------
     public static final Font TITLE = new Font("Microsoft YaHei", Font.BOLD, 22);
