@@ -9,9 +9,9 @@ campus map, work on three assignments, attend fixed classes and presentations,
 and deal with random events while keeping six stats in balance. The game ends
 on its own and gives one of four endings. (In-game text is in Chinese.)
 
-This is the slimmed-down version: about 900 lines of code (not counting
-comments or blank lines) in 15 files, with no images. The whole UI is drawn
-with plain Swing components and rectangles.
+This is the slimmed-down version: about 1,000 lines of code (not counting
+comments or blank lines) in 16 files. The UI is plain Swing components; the
+campus map and location/event photos come from `resources/images/`.
 
 ---
 
@@ -31,6 +31,7 @@ java -jar Week7SurvivalTrial.jar
 
 ```powershell
 javac -encoding UTF-8 -d build (Get-ChildItem -Recurse -Filter *.java src | ForEach-Object { $_.FullName })
+Copy-Item -Recurse -Force resources\images build\
 java -cp build week7.App
 ```
 
@@ -38,8 +39,13 @@ java -cp build week7.App
 
 ```bash
 javac -encoding UTF-8 -d build $(find src -name '*.java')
+cp -r resources/images build/
 java -cp build week7.App
 ```
+
+Copying the images into `build/` puts them inside the JAR when you re-package.
+If you skip it, the game still finds them in `resources/images/` as long as you
+run it from the project folder; a missing image just leaves that spot blank.
 
 On JDK 9 or newer, add `--release 8` to `javac` so the classes still run on Java 8.
 
@@ -79,7 +85,9 @@ src/week7/model/                   Data classes
 src/week7/engine/GameEngine.java   Game loop, time, settlement, random events, ending
 src/week7/content/Content.java     All tasks, events, schedule entries and locations
 src/week7/ui/MainFrame.java        The only window: stats bar, event text, buttons, log
-src/week7/ui/MapPanel.java         Campus map drawn with rectangles; click to move
+src/week7/ui/MapPanel.java         Campus map (campus.png) with clickable location boxes
+src/week7/ui/Images.java           Loads and caches images from resources/images
+resources/images/                  map/campus.png, locations/*, events/*, portrait, seal
 src/week7/test/SelfTest.java       Headless automatic test
 ```
 
@@ -96,8 +104,10 @@ newest first), `ArrayList` (options, outcomes, locations).
    (how fast stress grows), and family wealth (starting money = 50 + 50 x wealth).
 2. **Main window:**
    - Top: current time, the next fixed event and the six stats.
-   - Left: the campus map. Click a building to walk there (10 minutes).
-   - Right: the current event, with one button per choice.
+   - Top left: the student portrait. The window icon is the campus seal.
+   - Left: the campus map. Click a building photo to walk there (10 minutes).
+   - Right: a photo of where you are (in free time) or that place's event
+     picture (during an event), then the event text and one button per choice.
    - Bottom: a log of what happened, newest first.
 3. **Free time:** the right side lists your three tasks (clicking one walks you
    to the right building first) and the actions available where you are:
@@ -110,6 +120,7 @@ newest first), `ArrayList` (options, outcomes, locations).
    | Dining Hall | Eat (¥25) |
    | Student Center | Have fun (¥40), go out with friends (¥60) |
    | Gym | Work out |
+   | Lawn (Outdoor Commons) | Take a walk |
 
 4. **Working on a task** takes an hour. Pick "push progress" or "polish
    quality". How much you get done depends on the matching attribute and your
@@ -143,5 +154,5 @@ newest first), `ArrayList` (options, outcomes, locations).
 
 - The numbers are rough. In 200 random-play games most scores landed between
   70 and 89, so the balance still needs playtesting with real players.
-- The previous full version (images, roles, random backgrounds, optional
-  events, more tests) is kept in `../week7Survival-original-backup/`.
+- The previous full version (roles, random backgrounds, optional events, more
+  tests) is on the `main` branch.

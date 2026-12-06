@@ -10,6 +10,7 @@ import week7.model.Task;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -24,6 +25,7 @@ import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.image.BufferedImage;
 import java.util.List;
 
 /** 唯一的游戏窗口：上面是时间和数值，左边地图，右边事件文字和按钮，下面是日志。 */
@@ -32,6 +34,7 @@ public class MainFrame extends JFrame {
     private final JLabel status = new JLabel();
     private final MapPanel map = new MapPanel(this);
     private final JTextArea eventText = area();
+    private final JLabel picture = new JLabel();
     private final JPanel buttons = new JPanel();
     private final JTextArea log = area();
 
@@ -43,13 +46,19 @@ public class MainFrame extends JFrame {
         buttons.setLayout(new BoxLayout(buttons, BoxLayout.Y_AXIS));
 
         JPanel right = new JPanel(new BorderLayout(0, 6));
-        right.setPreferredSize(new Dimension(340, 350));
+        right.setPreferredSize(new Dimension(340, 476));
+        picture.setPreferredSize(new Dimension(340, 190));
+        picture.setHorizontalAlignment(JLabel.CENTER);
+        right.add(picture, BorderLayout.NORTH);
         right.add(new JScrollPane(eventText), BorderLayout.CENTER);
         right.add(buttons, BorderLayout.SOUTH);
 
         JScrollPane logPane = new JScrollPane(log);
-        logPane.setPreferredSize(new Dimension(960, 140));
+        logPane.setPreferredSize(new Dimension(1040, 130));
 
+        status.setIcon(Images.icon("characters/student_portrait", 44, 44));
+        BufferedImage seal = Images.get("ui/campus_seal");
+        if (seal != null) setIconImage(seal);
         add(status, BorderLayout.NORTH);
         add(map, BorderLayout.CENTER);
         add(right, BorderLayout.EAST);
@@ -106,6 +115,7 @@ public class MainFrame extends JFrame {
         status.setText(sb.append("</html>").toString());
 
         eventText.setText("【" + engine.getTitle() + "】\n\n" + engine.getText());
+        picture.setIcon(picture(s.location, engine.getPhase()));
         buttons.removeAll();
         int phase = engine.getPhase();
         if (phase == GameEngine.FREE) {
@@ -136,6 +146,12 @@ public class MainFrame extends JFrame {
         log.setCaretPosition(0);
         validate();
         repaint();
+    }
+
+    /** 自由时间显示地点照片，事件中显示该地点的事件插图（没有就用地点照片）。 */
+    private static ImageIcon picture(String location, int phase) {
+        ImageIcon event = phase == GameEngine.FREE ? null : Images.icon("events/" + location, 330, 185);
+        return event != null ? event : Images.icon("locations/" + location, 330, 185);
     }
 
     public GameEngine getEngine() {

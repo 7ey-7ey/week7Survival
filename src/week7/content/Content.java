@@ -50,6 +50,9 @@ public class Content {
                 .option(new Option("出去（¥60）").needMoney(60).add(new Outcome(100, "聊了两个小时，心情好多了。", 120)
                         .stat("money", -60).stat("stress", -10).stat("life", 15).stat("energy", -8))));
 
+        put(new GameEvent("E_WALK", "出去走走", "你在草坪边慢慢走了一圈，风有点凉。")
+                .option(new Option("走半小时").add(new Outcome(100, "走完回来，脑子清楚了不少。", 30)
+                        .stat("energy", 3).stat("stress", -4).stat("life", 3))));
         put(new GameEvent("E_GYM", "健身房训练", "你走进健身房，暂时把课程压力隔在门外。")
                 .option(new Option("训练 45 分钟").add(new Outcome(100, "出了一身汗，脑子清楚多了。", 45)
                         .stat("energy", -12).stat("health", 4).stat("stress", -4))));
@@ -185,14 +188,16 @@ public class Content {
         return list;
     }
 
+    /** 坐标按 1000 x 680 的地图来写，和 images/map/campus.png 上的照片位置对齐。 */
     public static List<Location> locations() {
         List<Location> list = new ArrayList<Location>();
-        list.add(new Location("dorm", "宿舍", 30, 30, 160, 100, "E_SLEEP", "E_REST"));
-        list.add(new Location("library", "图书馆", 230, 30, 160, 100));
-        list.add(new Location("academic", "教学楼", 430, 30, 160, 100));
-        list.add(new Location("dining", "食堂", 80, 220, 160, 100, "E_EAT"));
-        list.add(new Location("student", "学生中心", 300, 230, 180, 100, "E_FUN", "E_SOCIAL"));
-        list.add(new Location("gym", "健身房", 400, 160, 180, 50, "E_GYM"));
+        list.add(new Location("dorm", "宿舍", 55, 65, 225, 160, "E_SLEEP", "E_REST"));
+        list.add(new Location("library", "图书馆", 55, 295, 270, 140));
+        list.add(new Location("academic", "教学楼", 650, 60, 295, 165));
+        list.add(new Location("dining", "食堂", 690, 300, 245, 135, "E_EAT"));
+        list.add(new Location("gym", "健身房", 70, 500, 280, 120, "E_GYM"));
+        list.add(new Location("student", "学生中心", 610, 500, 310, 125, "E_FUN", "E_SOCIAL"));
+        list.add(new Location("outdoor", "草坪", 405, 410, 185, 125, "E_WALK"));
         return list;
     }
 

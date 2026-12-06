@@ -4,43 +4,64 @@ import week7.content.Content;
 import week7.model.Location;
 
 import javax.swing.JPanel;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 
-/** 用矩形画出的校园地图：点击地点就走过去，红点是玩家所在位置。 */
+/** 校园地图：背景是 campus.png，点击照片就走过去。地点坐标按 1000 x 680 写，画的时候按窗口大小缩放。 */
 public class MapPanel extends JPanel {
+    private static final double MAP_W = 1000, MAP_H = 680;
     private final MainFrame frame;
 
     public MapPanel(MainFrame frame) {
         this.frame = frame;
-        setPreferredSize(new Dimension(620, 350));
-        setBackground(new Color(225, 238, 220));
+        setPreferredSize(new Dimension(700, 476));
+        setBackground(new Color(240, 234, 214));
         addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent e) {
                 for (Location l : Content.locations()) {
-                    if (l.bounds.contains(e.getPoint())) frame.moveTo(l.id);
+                    if (toScreen(l.bounds).contains(e.getPoint())) frame.moveTo(l.id);
                 }
             }
         });
     }
 
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
+    private double scale() {
+        return Math.min(getWidth() / MAP_W, getHeight() / MAP_H);
+    }
+
+    private Rectangle toScreen(Rectangle r) {
+        double k = scale();
+        return new Rectangle((int) (r.x * k), (int) (r.y * k), (int) (r.width * k), (int) (r.height * k));
+    }
+
+    protected void paintComponent(Graphics g0) {
+        super.paintComponent(g0);
+        Graphics2D g = (Graphics2D) g0;
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        BufferedImage bg = Images.get("map/campus");
+        if (bg != null) g.drawImage(bg, 0, 0, (int) (MAP_W * scale()), (int) (MAP_H * scale()), null);
         String here = frame.getEngine().getState().location;
         for (Location l : Content.locations()) {
-            Rectangle r = l.bounds;
-            g.setColor(l.id.equals(here) ? new Color(255, 230, 160) : Color.WHITE);
-            g.fillRect(r.x, r.y, r.width, r.height);
-            g.setColor(Color.DARK_GRAY);
+            Rectangle r = toScreen(l.bounds);
+            boolean current = l.id.equals(here);
+            g.setStroke(new BasicStroke(current ? 4 : 1));
+            g.setColor(current ? new Color(230, 120, 30) : Color.GRAY);
             g.drawRect(r.x, r.y, r.width, r.height);
-            g.drawString(l.name, r.x + 10, r.y + 20);
-            if (l.id.equals(here)) {
+            g.setColor(new Color(255, 255, 255, 220));
+            g.fillRect(r.x, r.y, g.getFontMetrics().stringWidth(l.name) + 12, 20);
+            g.setColor(Color.BLACK);
+            g.drawString(l.name, r.x + 6, r.y + 15);
+            if (current) {
                 g.setColor(Color.RED);
-                g.fillOval(r.x + r.width / 2 - 8, r.y + r.height / 2 - 8, 16, 16);
+                g.fillOval(r.x + r.width / 2 - 9, r.y + r.height / 2 - 9, 18, 18);
             }
         }
     }

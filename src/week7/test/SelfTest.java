@@ -63,7 +63,7 @@ public class SelfTest {
             } else if (doTasks && r.nextBoolean()) {
                 g.startTask(new String[]{Content.PROJECT, Content.PRESENTATION, Content.SIMULATION}[r.nextInt(3)]);
             } else {
-                String[] places = {"dorm", "dining", "student", "gym"};
+                String[] places = {"dorm", "dining", "student", "gym", "outdoor"};
                 g.moveTo(places[r.nextInt(places.length)]);
                 if (g.getPhase() == GameEngine.FREE) {
                     String[] actions = Content.location(g.getState().location).actions;
