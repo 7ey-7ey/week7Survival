@@ -1,91 +1,67 @@
-﻿DKU Campus Life — Week 7 Survival Trial
+﻿DKU Campus Life — Week 7 Survival Trial（sfq 精简版 v2.0）
 COMPSCI 201 Fall 2026 (Session 2) Final Group Project
 Group members: Arric Shi / Tianqi Yin / Minghua Su
 
 ==========================================================
-一、怎么运行（Windows，最省事的方式）
+一、这个分支是什么
 ==========================================================
-在命令行里进入本文件夹，执行：
+sfq 分支是 Arric（sfq）整理的 v2.0 精简版：
+- 以 v1.0 的实现为底，按 v0.6 设计文档（01 总纲 / 02 规则 / 03 内容模板）重写；
+- 删除地图、地点、立绘、美术生成器、测试脚手架；
+- 核心代码约 2,100 行（含空行共约 2,400 行），文件 23 个；
+- 玩法与规则与 v0.6 一致：六项数值、五项属性、四种身份、七天日程、
+  Event → Option → Outcome、20% 随机门控、任务进度/质量与 DDL 冻结快照。
+
+==========================================================
+二、怎么运行（Windows，最省事的方式）
+==========================================================
+双击 运行游戏.bat，或在命令行执行：
 
     java -jar Week7SurvivalTrial.jar
 
-需要电脑上装有 Java（JDK/JRE 8 或以上）。程序用 JDK 21 编译，未使用新语法，
-在 Java 8 上也能运行。
+需要 Java（JDK/JRE 8 或以上；本版用 JDK 21 编译，未使用新语法）。
 
 ==========================================================
-二、从源码编译并运行
+三、从源码编译并运行
 ==========================================================
     javac -encoding UTF-8 -d build (Get-ChildItem -Recurse -Filter *.java src | ForEach-Object { $_.FullName })
     java -cp build week7.App
 
-注意必须带 -encoding UTF-8：源码里的中文是 UTF-8 编码，
-Windows 默认 GBK 读中文会变乱码，导致编译报错。
-
-重新打包 JAR：
-    jar --create --file Week7SurvivalTrial.jar --main-class week7.App -C build .
+或使用 IDE 打开本文件夹（保留 Week7SurvivalTrial.iml）。
 
 ==========================================================
-三、自动测试与自动试玩（不需要开窗口）
+四、代码结构（src/week7）
 ==========================================================
-    java -cp build week7.test.SelfTest      18 项自动验收，结果写到 build/selftest-report.txt
-    java -cp build week7.test.CampusSystemsTest
-                                            地图、路线与旅行时间测试
-    java -cp build week7.test.AutoPlay 42   用随机种子 42 自动玩完七天并打印结算
-    java -cp build week7.test.StressTest    200 局压力测试（检查异常与卡死）
-    java -cp build week7.test.UiSmoke       真实点击地图/任务/事件走完整局
-    java -cp build week7.test.VisualCheck   检查文字截断、重叠和最小窗口布局
-    java -cp build week7.test.LayoutAudit   第二套页面布局检查
-    java -cp build week7.test.ShotTool      把各个页面画成 PNG 存到 out/
+App.java                    入口
+model/                      数据：Attributes、Stats、Condition、Outcome、Option、
+                            Event、Task、ScheduleEntry、Background、GameState
+engine/Rules.java           条件判断、修正系数、概率表、加权抽取
+engine/GameEngine.java      主循环、事件加载、结算、结束
+content/Events.java         36 个事件（任务/行动/日程/随机）
+content/Tasks.java          10 个任务模板
+content/Schedule.java       18 条日程
+content/Backgrounds.java    15 条开局背景
+ui/                         MainFrame、MenuPanel、SetupPanel、GamePanel、
+                            EndingPanel、UI
 
 ==========================================================
-四、源码目录
+五、规则要点（与 v0.6 设计文档对应）
 ==========================================================
-src/week7/App.java                程序入口（main 在这里）
-src/week7/model/                  数据层：GameState、Stats、Attributes、Task、
-                                  EventDefinition、Option、Outcome、Condition、
-                                  ScheduleEntry、Background、TaskInit
-src/week7/engine/                 引擎层：GameEngine（核心循环）、ConditionChecker、
-                                  Modifier、Pickers、ProbabilityRule（接口）、
-                                  FixedRule、PerformanceRule
-src/week7/content/                内容层：TaskLibrary、EventLibrary、
-                                  ScheduleLibrary、BackgroundLibrary、ContentLibrary、
-                                  LocationLibrary（校园地图坐标与地点活动）
-src/week7/ui/                     界面层：MainFrame、SetupPanel、GamePanel、
-                                  CampusMapPanel、PlayerSprite、LocationPanel、
-                                  GameHUD、AssetLoader、EndingPanel、Theme
-src/week7/test/                   测试工具：SelfTest、CampusSystemsTest、AutoPlay、
-                                  StressTest、UiSmoke、VisualCheck、LayoutAudit、ShotTool
-resources/images/                 原创 Java2D 插画导出的 PNG：校园地图、人物、
-                                  地点场景、事件插画和图标
-
-包之间的依赖是单向的：ui -> engine -> model，content -> model。
-界面从不直接修改游戏状态，引擎也完全不认识 Swing。
+- 时间：12/4 00:00 起算的分钟；第 7 天 24:00 结束（10080）。
+- 自由节点先处理到期日程，再按 20% 判定随机事件，否则进入自由行动。
+- 选项结果：ON_COMPLETE / PRORATE / PER_HOUR 三种结算；
+  行动被固定日程或 DDL 截断时按实际时间打折。
+- 任务：进度 + 质量；两项都 100 才 READY；DDL 冻结提交快照；
+  展示读取 Project 快照与 Presentation 准备的较小值（暂定）。
+- 任务表现概率表：progress<100 → 15/35/50；quality≥80 → 85/12/3；
+  50≤quality<80 → 50/35/15；quality<50 → 20/35/45。
+- 条件路径：stat.* / attribute.* / role.* / flag.* / task.<id>.<prop>。
+- 零耗时事件（拒绝/通知）回到同一节点，不重新抽随机事件。
 
 ==========================================================
-五、游戏怎么玩
+六、暂缓
 ==========================================================
-1. 主菜单点「开始第七周」
-2. 人物初始化：分配五项属性（每项 1-5，总计不超过 17 点），选择身份
-   （STATS102 TA / 科研成员 / 社团干部 / 竞赛成员 / 无职务）
-3. 游戏主界面：
-   - 顶部：日期、天气、下一安排和六项数值
-   - 中央：可点击的校园地图；人物会沿校园道路走到目标地点
-   - 左边：人物头像、身份、Todo List 和本周目标
-   - 右边：所选地点的插画、说明和当地活动
-   - 事件发生时：地图下方出现剧情卡；选择后查看结果并点「CONTINUE」
-   - 底部：物品栏、人物信息、完整日程和最近通知
-4. 从 12/04 周五早上到 12/10 周四 24:00，时间一到自动结算。
-   固定日程（上课、提交截止、展示、游泳、Recitation）会打断正在做的事，
-   只结算实际完成的部分。
-5. 在地图上点击建筑会消耗 3–10 分钟左右的校园通行时间。点击 Todo 中属于
-   其他地点的任务时，人物也会先走到对应地点，再打开原来的任务事件。若路上
-   碰到课程或截止时间，行走会立即被截断并进入原来的固定日程。
-
-==========================================================
-六、已知限制
-==========================================================
-- 所有数值是设计文档里的第一版测试参数，用于让游戏能跑通，
-  不是真实评分或生理模型；平衡还需要真人试玩后调整。
-- 本地材料里 CS201 上课日、Simulation 三天、展示时间各有两种说法，
-  游戏统一采用：CS201 周一至周四 13:15、Simulation 周一/三/四 10:00、
-  展示按 Lab2 场次 16:15-17:30。
+- Ending 文案与评分公式：结算页只显示最终数值、任务状态与关键结果。
+- 算法自动游玩 / 人机对比：未实现。
+- 可选活动只保留书展、Fuqua、4Tones；Exam Jam 与游泳冲突，未加入。
+- HW6、体测背景未加入（设计文档标为可选）。

@@ -3,84 +3,32 @@ package week7.model;
 import java.util.ArrayList;
 import java.util.HashMap;
 
-/**
- * Background —— “前六周的经历”这一类开局随机背景。
- *
- * 它解决的是“每一局开局处境都不一样”：
- * 同一个类别里随机抽一条（例如 CS201 学习情况：基础扎实 / 一般 / 完全没学），
- * 抽到之后不仅显示一段文字，还会改初始数值、改任务初始进度、给标记，甚至决定几点起床。
- *
- * 类别（CATEGORY）一共五类，每类各抽一条：
- *   CS201      前六周 CS201 学得怎么样
- *   PROJECT    Final Project 做到哪一步
- *   SIM        Simulation 的准备情况
- *   BODY       最近的身体与作息
- *   WAKEUP     周五早上几点醒来（决定游戏从几点开始）
- */
+/** 前六周的随机经历：改初始数值、给任务进度、加标记、决定起床时间。 */
 public class Background {
+    public final String id;
+    public final String category;
+    public final String desc;
+    public final int weight;
+    public final ArrayList<Condition> conds = new ArrayList<Condition>();
+    public final HashMap<String, Integer> stats = new HashMap<String, Integer>();
+    public final ArrayList<String[]> addTasks = new ArrayList<String[]>();
+    public final HashMap<String, Integer> progress = new HashMap<String, Integer>();
+    public final HashMap<String, Integer> quality = new HashMap<String, Integer>();
+    public final HashMap<String, String> flags = new HashMap<String, String>();
+    public int wakeAt = -1;
 
-    private String id;
-    private String category;
-    private String description;
-    private int weight;
-
-    private ArrayList<Condition> conditions = new ArrayList<Condition>();
-
-    private HashMap<String, Integer> statChanges = new HashMap<String, Integer>();
-    private ArrayList<TaskInit> addTasks = new ArrayList<TaskInit>();
-    private HashMap<String, Integer> taskProgressChanges = new HashMap<String, Integer>();
-    private HashMap<String, Integer> taskQualityChanges = new HashMap<String, Integer>();
-    private HashMap<String, String> setFlags = new HashMap<String, String>();
-
-    private int startMinute; // 只有 WAKEUP 类用：起床时刻（当天第几分钟），-1 表示不使用
-
-    public Background(String id, String category, String description, int weight) {
+    public Background(String id, String category, String desc, int weight) {
         this.id = id;
         this.category = category;
-        this.description = description;
+        this.desc = desc;
         this.weight = weight;
-        this.startMinute = -1;
     }
 
-    public Background change(String statField, int delta) {
-        statChanges.put(statField, delta);
-        return this;
-    }
-
-    public Background addTask(String taskId, int progress, int quality) {
-        addTasks.add(new TaskInit(taskId, progress, quality));
-        return this;
-    }
-
-    public Background progress(String taskId, int delta) {
-        taskProgressChanges.put(taskId, delta);
-        return this;
-    }
-
-    public Background quality(String taskId, int delta) {
-        taskQualityChanges.put(taskId, delta);
-        return this;
-    }
-
-    public Background flag(String key, String value) {
-        setFlags.put(key, value);
-        return this;
-    }
-
-    public Background wakeAt(int minuteOfDay) {
-        this.startMinute = minuteOfDay;
-        return this;
-    }
-
-    public String getId() { return id; }
-    public String getCategory() { return category; }
-    public String getDescription() { return description; }
-    public int getWeight() { return weight; }
-    public ArrayList<Condition> getConditions() { return conditions; }
-    public HashMap<String, Integer> getStatChanges() { return statChanges; }
-    public ArrayList<TaskInit> getAddTasks() { return addTasks; }
-    public HashMap<String, Integer> getTaskProgressChanges() { return taskProgressChanges; }
-    public HashMap<String, Integer> getTaskQualityChanges() { return taskQualityChanges; }
-    public HashMap<String, String> getSetFlags() { return setFlags; }
-    public int getStartMinute() { return startMinute; }
+    public Background ch(String field, int delta) { stats.put(field, delta); return this; }
+    public Background task(String taskId, int p, int q) { addTasks.add(new String[]{taskId, "" + p, "" + q}); return this; }
+    public Background pg(String taskId, int d) { progress.put(taskId, d); return this; }
+    public Background ql(String taskId, int d) { quality.put(taskId, d); return this; }
+    public Background fl(String key, String value) { flags.put(key, value); return this; }
+    public Background wake(int minute) { wakeAt = minute; return this; }
+    public Background req(Condition c) { conds.add(c); return this; }
 }

@@ -1,8 +1,0 @@
-开局：第 1 天 · 周五 12/04 · 08:00 阶段=自由时间
-地图移动：Dormitory → Library，耗时 6 分钟，当前位置=Library
-[PASS] 地图点击与行走时间已接入引擎
-共点击 381 次真实按钮
-结束时间：第 7 天 · 周四 12/10 · 24:00（结束） 阶段=已结束
-结局：二、有惊无险
-前 24 次点击：[CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, CS201 Final Project…, 尽快完成剩余工作, CONTINUE  →, 继续, CONTINUE  →, CS201 Final Project…]
-[PASS] 只靠点按钮就能从周五跑到周四结算

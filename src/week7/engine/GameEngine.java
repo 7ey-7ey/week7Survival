@@ -2,298 +2,165 @@ package week7.engine;
 
 import week7.model.Attributes;
 import week7.model.Background;
-import week7.model.Condition;
-import week7.model.EventDefinition;
+import week7.model.Event;
 import week7.model.GameState;
 import week7.model.Option;
 import week7.model.Outcome;
 import week7.model.ScheduleEntry;
-import week7.model.Stats;
 import week7.model.Task;
-import week7.model.TaskInit;
-import week7.model.TravelResult;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.PriorityQueue;
 
-/**
- * GameEngine —— 整个游戏的“引擎”：时间怎么走、怎么抽事件、怎么结算。
- *
- * ================== 软件架构里它站在哪里 ==================
- *
- *   content 层（数据）         TaskLibrary / EventLibrary / ScheduleLibrary / BackgroundLibrary
- *                              —— 只放“内容”，自己不做事
- *            ↓ 交给
- *   engine 层（规则）          GameEngine（本类）+ ConditionChecker + Modifier
- *                              —— 完全不认识界面，也不知道界面上画的是按钮还是文字
- *            ↑ 被调用
- *   ui 层（界面）              MainFrame / GamePanel / EndingPanel ……
- *                              —— 只负责显示和响应点击，从不直接改数值
- *
- * 这样做的好处：改内容（加一个随机事件）只要动 content 层；
- * 改界面只要动 ui 层；规则只有一份，不会两边打架。
- *
- * ================== 核心循环（规则文档 02 §3） ==================
- *
- *   进入一个“决策节点” →
- *     ① 时间到了结束点？→ 结算结束
- *     ② 有到期的固定日程/截止？→ 进入对应事件（不参与 20% 随机门控）
- *     ③ 本节点还没抽过随机事件？→ 按 20% 判定，抽中则进入随机事件
- *     ④ 否则 → 交给玩家自由行动（点 Todo 或点常驻行动）
- *
- *   ——“决策节点”就是指：玩家又获得了一次“接下来做什么”的选择权。
- *   每个节点只抽一次随机事件，防止玩家反复点按钮刷事件（验收测试 R04）。
- */
+/** 游戏引擎：时间怎么走、事件怎么抽、结果怎么结算。界面只读它，不直接改状态。 */
 public class GameEngine {
+    public static final int FREE = 0, OPTION = 1, RESULT = 2, ENDED = 3, INTRO = 4;
+    public static final int END_TIME = 7 * GameState.DAY;
+    public static final int RANDOM_RATE = 20;
 
-    // ------- 阶段：界面要根据阶段决定显示“选项按钮”还是“继续按钮” -------
-    public static final int PHASE_FREE = 0;    // 自由时间，可以点 Todo / 常驻行动
-    public static final int PHASE_OPTION = 1;  // 事件已加载，等玩家选选项
-    public static final int PHASE_RESULT = 2;  // 结果已出，等玩家点“继续”
-    public static final int PHASE_ENDED = 3;   // 游戏结束
+    private final ArrayList<Background> backgrounds;
+    private final HashMap<String, Event> eventMap;
+    private final ArrayList<Event> eventList;
+    private final ArrayList<ScheduleEntry> scheduleAll;
+    private final HashMap<String, Task> taskTemplates;
 
-    /** 游戏结束边界：第 7 天 24:00（从第 1 天 00:00 起算共 7*1440 分钟）。 */
-    public static final int END_TIME = 7 * GameState.DAY_MINUTES;
+    private GameState state = new GameState();
+    private PriorityQueue<ScheduleEntry> queue;
+    private int phase = FREE;
+    private boolean rolled = true;
+    private int nodeTime = 0;
 
-    /** 自由决策节点触发随机事件的总概率（百分比）。这是全局参数，不是每个事件自己的概率。 */
-    public static final int RANDOM_EVENT_RATE = 20;
-
-    // ------- 内容库（不可变的“定义”，由 content 层构造后传进来） -------
-    private ArrayList<Background> backgrounds;
-    private HashMap<String, EventDefinition> eventMap;
-    private ArrayList<EventDefinition> eventList;   // 保留录入顺序，保证同种子下抽取顺序稳定
-    private ArrayList<ScheduleEntry> scheduleAll;
-    private HashMap<String, Task> taskTemplates;
-
-    // ------- 一局游戏的可变状态 -------
-    private GameState state;
-    private PriorityQueue<ScheduleEntry> scheduleQueue; // 按时间排序的待办日程（小顶堆）
-
-    // ------- 当前节点 / 当前事件 -------
-    private int phase;
-    private boolean randomRolled;          // 本节点是否已经抽过随机事件
-    private EventDefinition currentEvent;
+    private Event currentEvent;
     private Option currentOption;
     private Outcome currentOutcome;
-    private String eventTitle;
-    private String eventBody;
+    private String title = "自由时间";
+    private String body = "";
+    private String endingTitle = "第七周结束了";
+    private String endingText = "";
 
-    // ------- 结局 -------
-    private String endingTitle;
-    private String endingText;
-    private String endingReason;
-
-    public GameEngine(ArrayList<Background> backgrounds,
-                      HashMap<String, EventDefinition> eventMap,
-                      ArrayList<EventDefinition> eventList,
-                      ArrayList<ScheduleEntry> scheduleAll,
-                      HashMap<String, Task> taskTemplates) {
+    public GameEngine(ArrayList<Background> backgrounds, ArrayList<Event> events,
+                      ArrayList<ScheduleEntry> schedule, ArrayList<Task> tasks) {
         this.backgrounds = backgrounds;
-        this.eventMap = eventMap;
-        this.eventList = eventList;
-        this.scheduleAll = scheduleAll;
-        this.taskTemplates = taskTemplates;
-        this.phase = PHASE_FREE;
-        this.randomRolled = true;
-        this.state = new GameState();
+        this.eventList = events;
+        this.scheduleAll = schedule;
+        this.eventMap = new HashMap<String, Event>();
+        for (Event e : events) eventMap.put(e.id, e);
+        this.taskTemplates = new HashMap<String, Task>();
+        for (Task t : tasks) taskTemplates.put(t.id, t);
     }
 
-    // =====================================================================
-    //  开局
-    // =====================================================================
+    // ---------------------------------------------------------------- 开局
 
-    /**
-     * 开始新的一局。
-     *
-     * @param attributes 玩家在人物初始化页面分配好的五项属性
-     * @param roleId     玩家选择的身份（"ta"/"research"/"club"/"competition"），可为 null
-     *
-     * 顺序（规则文档 02 §1.3）：
-     *  1) 建基准状态（六项数值，金钱 = 100 + 50 × wealth）
-     *  2) 创建开局就有的任务（Project、Simulation Day 1 …）
-     *  3) 五个类别各抽一条背景，并应用它的效果
-     *  4) 用背景给出的起床时间作为游戏起点
-     *  5) 建立日程表，然后进入第一个决策节点
-     */
-    public void startNewGame(Attributes attributes, String roleId) {
+    public void start(Attributes attrs, String role) {
         state = new GameState();
-        state.attributes = attributes;
-        state.stats = new Stats();
-        // 金钱公式：家庭经济条件越好，开局越宽裕
-        state.stats.set("money", 100 + 50 * attributes.getWealth());
+        state.attrs = attrs;
+        state.stats.money = 350 + 50 * attrs.wealth;   // 400-600，平均 500
+        if (role != null && !role.equals("none")) state.roles.put(role, true);
 
-        if (roleId != null) {
-            state.roles.put(roleId, Boolean.TRUE);
-        }
-
-        // 1) 开局无条件任务
         createTask("T_CS201_PROJECT", 0, 0);
         createTask("T_GCH_DAY1", 0, 0);
+        if (state.role("ta")) createTask("T_TA_RECITATION", 0, 0);
+        if (state.role("club")) createTask("T_CLUB_WORK", 0, 0);
+        if (state.role("research")) createTask("T_RESEARCH", 0, 0);
+        if (state.role("competition")) createTask("T_COMPETITION", 0, 0);
 
-        // 2) 身份决定的任务
-        if (state.hasRole("ta")) {
-            createTask("T_TA_RECITATION", 0, 0);
-        }
-        if (state.hasRole("club")) {
-            createTask("T_CLUB_WORK", 0, 0);
-        }
-        if (state.hasRole("research")) {
-            createTask("T_RESEARCH", 0, 0);
-        }
-        if (state.hasRole("competition")) {
-            createTask("T_COMPETITION", 0, 0);
-        }
-
-        // 3) 抽背景
-        applyBackgrounds();
-
-        // 4) 起床时间：默认 08:00（480 分钟），如果抽到了 WAKEUP 类背景就用它的
-        if (state.time == 0) {
-            state.time = 480;
-        }
-
-        // 5) 建立日程表
-        buildSchedule();
-
-        // 开局第一个节点：先看看有没有已经到期的日程，没有就抽随机事件
-        randomRolled = false;
-        phase = PHASE_FREE;
-        nextNode();
-    }
-
-    /** 五个类别依次抽一条背景并应用。 */
-    private void applyBackgrounds() {
-        String[] categories = {"CS201", "PROJECT", "SIM", "BODY", "WAKEUP"};
-        for (int i = 0; i < categories.length; i++) {
-            Background picked = pickBackground(categories[i]);
-            if (picked == null) {
-                continue; // 该类没有候选（例如被条件全过滤掉）就跳过，不让游戏崩
+        StringBuilder intro = new StringBuilder("前六周的你：\n");
+        for (String cat : new String[]{"CS201", "PROJECT", "SIM", "BODY", "WAKEUP"}) {
+            Background b = pickBackground(cat);
+            if (b != null) {
+                applyBackground(b);
+                intro.append("· ").append(b.desc).append("\n");
             }
-            applyBackground(picked);
         }
+        if (state.time == 0) state.time = 480;
+        buildSchedule();
+        // 周二~周四随机一天随堂 Quiz：玩家看不到这条日程
+        int quizDay = 5 + state.random.nextInt(3);
+        queue.add(new ScheduleEntry("S_CS201_QUIZ", "CS201 随堂 Quiz", ScheduleEntry.APPOINTMENT,
+                quizDay, 870, 900, "E_CS201_QUIZ").hide());
+
+        phase = INTRO;
+        title = "前六周发生了什么";
+        body = intro.toString();
+        rolled = true;
     }
 
-    /** 在某个类别里，按权重随机抽一条满足条件的背景。 */
     private Background pickBackground(String category) {
         ArrayList<Background> pool = new ArrayList<Background>();
         ArrayList<Integer> weights = new ArrayList<Integer>();
-        for (int i = 0; i < backgrounds.size(); i++) {
-            Background b = backgrounds.get(i);
-            if (!b.getCategory().equals(category)) {
-                continue;
-            }
-            if (!ConditionChecker.matchesAll(b.getConditions(), state)) {
-                continue;
-            }
+        for (Background b : backgrounds) {
+            if (!b.category.equals(category) || !Rules.all(b.conds, state)) continue;
             pool.add(b);
-            weights.add(Integer.valueOf(b.getWeight()));
+            weights.add(b.weight);
         }
-        if (pool.isEmpty()) {
-            return null;
-        }
-        return pool.get(pickWeighted(weights));
+        return pool.isEmpty() ? null : pool.get(Rules.pick(weights, state.random));
     }
 
-    /** 把一条背景的效果真正写进状态。 */
     private void applyBackground(Background b) {
-        // 数值变化
-        for (Map.Entry<String, Integer> e : b.getStatChanges().entrySet()) {
-            state.stats.add(e.getKey(), e.getValue().intValue());
+        for (Map.Entry<String, Integer> e : b.stats.entrySet()) state.stats.add(e.getKey(), e.getValue());
+        for (String[] t : b.addTasks) createTask(t[0], Integer.parseInt(t[1]), Integer.parseInt(t[2]));
+        for (Map.Entry<String, Integer> e : b.progress.entrySet()) {
+            Task t = state.task(e.getKey());
+            if (t != null) t.addProgress(e.getValue());
         }
-        // 背景要求的任务（先创建，才能接受后面的进度修正）
-        for (int i = 0; i < b.getAddTasks().size(); i++) {
-            TaskInit init = b.getAddTasks().get(i);
-            createTask(init.taskId, init.progress, init.quality);
+        for (Map.Entry<String, Integer> e : b.quality.entrySet()) {
+            Task t = state.task(e.getKey());
+            if (t != null) t.addQuality(e.getValue());
         }
-        // 对已存在任务的初始进度/质量修正
-        for (Map.Entry<String, Integer> e : b.getTaskProgressChanges().entrySet()) {
-            Task t = state.getTask(e.getKey());
-            if (t != null) {
-                t.setProgress(t.getProgress() + e.getValue().intValue());
-            }
-        }
-        for (Map.Entry<String, Integer> e : b.getTaskQualityChanges().entrySet()) {
-            Task t = state.getTask(e.getKey());
-            if (t != null) {
-                t.setQuality(t.getQuality() + e.getValue().intValue());
-            }
-        }
-        // 状态标记
-        for (Map.Entry<String, String> e : b.getSetFlags().entrySet()) {
-            state.flags.put(e.getKey(), e.getValue());
-        }
-        // 起床时间（只有 WAKEUP 类会有）
-        if (b.getStartMinute() >= 0) {
-            state.time = b.getStartMinute();
-        }
-        // 开局叙事文字压进历史里，界面上“最近发生”能看到
-        state.history.push("【开局】" + b.getDescription());
+        state.flags.putAll(b.flags);
+        if (b.wakeAt >= 0) state.time = b.wakeAt;
+        state.log("【开局】" + b.desc);
     }
 
-    /** 建立日程表：把满足条件的日程放进优先队列。 */
     private void buildSchedule() {
-        scheduleQueue = new PriorityQueue<ScheduleEntry>();
-        for (int i = 0; i < scheduleAll.size(); i++) {
-            ScheduleEntry e = scheduleAll.get(i);
-            if (!ConditionChecker.matchesAll(e.getConditions(), state)) {
-                continue;
-            }
-            scheduleQueue.add(e);
+        queue = new PriorityQueue<ScheduleEntry>();
+        for (ScheduleEntry s : scheduleAll) {
+            if (Rules.all(s.conds, state)) queue.add(s);
         }
     }
 
-    // =====================================================================
-    //  核心循环：进入下一个决策节点
-    // =====================================================================
+    // ---------------------------------------------------------------- 主循环
 
-    private void nextNode() {
-        // ① 硬结束边界
+    private void next() {
         if (state.time >= END_TIME) {
-            finishGame();
+            finish();
             return;
         }
-
-        // ② 有到期的固定日程/截止？固定事件不受 20% 随机门控影响
-        ScheduleEntry due = takeDueSchedule();
+        nodeTime = state.time;
+        ScheduleEntry due = takeDue();
         if (due != null) {
-            randomRolled = true; // 处理完固定事件后，这个节点不再额外抽随机事件
-            loadEvent(due.getEventId(), due.getName());
+            rolled = true;
+            load(due.eventId, due.name);
             return;
         }
-
-        // ③ 本节点还没抽随机事件 → 抽一次
-        if (!randomRolled) {
-            randomRolled = true;
-            EventDefinition randomEvent = rollRandomEvent();
-            if (randomEvent != null) {
-                loadEvent(randomEvent.getId(), randomEvent.getName());
+        if (!rolled) {
+            rolled = true;
+            Event e = rollRandom();
+            if (e != null) {
+                load(e.id, e.name);
                 return;
             }
         }
-
-        // ④ 自由时间
-        phase = PHASE_FREE;
+        phase = FREE;
         currentEvent = null;
         currentOption = null;
         currentOutcome = null;
-        eventTitle = "自由时间";
-        eventBody = "现在没有必须马上处理的事情。你可以点左边的任务继续准备，"
-                + "也可以选择休息、吃饭、娱乐或睡觉。";
+        title = "自由时间";
+        body = "现在没有必须马上处理的事情。点左边的任务继续准备，或者做点别的。";
     }
 
-    /** 取出“已经到时间”的最早一条日程；没到期就返回 null。 */
-    private ScheduleEntry takeDueSchedule() {
-        while (!scheduleQueue.isEmpty()) {
-            ScheduleEntry top = scheduleQueue.peek();
-            if (top.isDone()) {
-                scheduleQueue.poll();
+    private ScheduleEntry takeDue() {
+        while (!queue.isEmpty()) {
+            ScheduleEntry top = queue.peek();
+            if (top.done) {
+                queue.poll();
                 continue;
             }
-            if (top.getAbsoluteStart() <= state.time) {
-                top.setDone(true);
-                scheduleQueue.poll();
+            if (top.absStart() <= state.time) {
+                top.done = true;
+                queue.poll();
                 return top;
             }
             return null;
@@ -301,617 +168,285 @@ public class GameEngine {
         return null;
     }
 
-    /** 载入一个事件，进入“等玩家选选项”阶段。 */
-    private void loadEvent(String eventId, String title) {
-        EventDefinition e = eventMap.get(eventId);
+    private void load(String eventId, String eventTitle) {
+        Event e = eventMap.get(eventId);
         if (e == null) {
-            phase = PHASE_FREE;
+            phase = FREE;
             return;
         }
         currentEvent = e;
         currentOption = null;
         currentOutcome = null;
-        eventTitle = title;
-        eventBody = e.getDescription();
-        phase = PHASE_OPTION;
+        title = eventTitle == null ? e.name : eventTitle;
+        body = e.desc;
+        phase = OPTION;
+        if (visibleOptions().isEmpty()) {
+            // 条件不满足（例如钱不够、任务已结束）：不进入死局，直接回到自由时间
+            phase = FREE;
+            currentEvent = null;
+            title = "这件事现在做不了";
+            body = "条件不满足，你只好先去做别的。";
+        }
     }
 
-    // =====================================================================
-    //  随机事件抽取（两层随机性里的第一层）
-    // =====================================================================
-
-    /**
-     * 先按 20% 判定“有没有随机事件”，再从满足条件的候选池里按权重抽一个。
-     *
-     * 注意这是两层，不要混：
-     *  第一层 RANDOM_EVENT_RATE —— 有没有额外的事情发生（全局 20%）
-     *  第二层 randomWeight      —— 抽到哪一件（相对权重）
-     * 这样即使内容库加了很多事件，总触发率也不会超过 20%。
-     */
-    private EventDefinition rollRandomEvent() {
-        if (state.random.nextInt(100) >= RANDOM_EVENT_RATE) {
-            return null;
-        }
-        ArrayList<EventDefinition> pool = new ArrayList<EventDefinition>();
+    private Event rollRandom() {
+        if (state.random.nextInt(100) >= RANDOM_RATE) return null;
+        ArrayList<Event> pool = new ArrayList<Event>();
         ArrayList<Integer> weights = new ArrayList<Integer>();
-        for (int i = 0; i < eventList.size(); i++) {
-            EventDefinition e = eventList.get(i);
-            if (e.getTriggerType() != EventDefinition.RANDOM) {
-                continue;
-            }
-            if (!ConditionChecker.matchesAll(e.getConditions(), state)) {
-                continue;
-            }
-            // 一次性事件：发生过就不再出现
-            if (!e.isRepeatable() && state.occurredEvents.contains(e.getId())) {
-                continue;
-            }
-            // 冷却：距离上次发生太近就不再出现
-            Integer lastTime = state.lastEventTime.get(e.getId());
-            if (lastTime != null && e.getCooldownMinutes() > 0
-                    && state.time - lastTime.intValue() < e.getCooldownMinutes()) {
-                continue;
-            }
-            double factor = Modifier.eventWeightFactor(e.getWeightModifier(), state);
-            int weight = (int) Math.round(e.getRandomWeight() * factor);
-            if (weight <= 0) {
-                continue;
-            }
+        for (Event e : eventList) {
+            if (e.trigger != Event.RANDOM || !Rules.all(e.conds, state)) continue;
+            if (!e.repeatable && state.occurred.contains(e.id)) continue;
+            Integer last = state.lastTime.get(e.id);
+            if (last != null && e.cooldown > 0 && state.time - last < e.cooldown) continue;
+            int w = (int) Math.round(e.weight * Rules.weightFactor(e.weightMod, state));
+            if (w <= 0) continue;
             pool.add(e);
-            weights.add(Integer.valueOf(weight));
+            weights.add(w);
         }
-        if (pool.isEmpty()) {
-            return null;
-        }
-        return pool.get(pickWeighted(weights));
+        return pool.isEmpty() ? null : pool.get(Rules.pick(weights, state.random));
     }
 
-    /** 按权重数组抽一个下标（权重是相对大小，不需要加起来等于 100）。 */
-    private int pickWeighted(ArrayList<Integer> weights) {
-        int total = 0;
-        for (int i = 0; i < weights.size(); i++) {
-            total = total + weights.get(i).intValue();
-        }
-        int roll = state.random.nextInt(total);
-        int acc = 0;
-        for (int i = 0; i < weights.size(); i++) {
-            acc = acc + weights.get(i).intValue();
-            if (roll < acc) {
-                return i;
-            }
-        }
-        return weights.size() - 1;
-    }
+    // ---------------------------------------------------------------- 玩家操作
 
-    // =====================================================================
-    //  玩家操作：选选项 / 点任务 / 点常驻行动
-    // =====================================================================
-
-    /** 当前事件里“玩家可以点的选项”（条件不满足的会被过滤掉）。 */
     public ArrayList<Option> visibleOptions() {
-        ArrayList<Option> result = new ArrayList<Option>();
-        if (currentEvent == null) {
-            return result;
-        }
-        for (int i = 0; i < currentEvent.getOptions().size(); i++) {
-            Option op = currentEvent.getOptions().get(i);
-            if (ConditionChecker.matchesAll(op.getConditions(), state)) {
-                result.add(op);
-            }
-        }
-        return result;
+        ArrayList<Option> list = new ArrayList<Option>();
+        if (currentEvent == null) return list;
+        for (Option o : currentEvent.options) if (Rules.all(o.conds, state)) list.add(o);
+        return list;
     }
 
-    /** 玩家点了第 index 个选项（index 对应 visibleOptions() 的下标）。 */
     public void selectOption(int index) {
-        if (phase != PHASE_OPTION) {
-            return; // 防止连点两次造成重复结算（验收测试 R05）
-        }
+        if (phase != OPTION) return;
         ArrayList<Option> options = visibleOptions();
-        if (index < 0 || index >= options.size()) {
-            return;
-        }
-        Option op = options.get(index);
-        currentOption = op;
-        currentOutcome = pickOutcome(op);
-        settle(currentOption, currentOutcome);
-        phase = PHASE_RESULT;
+        if (index < 0 || index >= options.size()) return;
+        currentOption = options.get(index);
+        currentOutcome = pickOutcome(currentOption);
+        settle(currentOutcome);
+        phase = RESULT;
     }
 
-    /** 玩家点了“继续”：进入下一个决策节点。 */
     public void continueAfterResult() {
-        if (phase != PHASE_RESULT) {
+        if (phase == INTRO) {
+            phase = FREE;
+            next();
             return;
         }
-        randomRolled = false; // 新的节点可以再抽一次随机事件
-        nextNode();
+        if (phase != RESULT) return;
+        // 零耗时（拒绝/通知）回到同一节点，不重新抽随机事件
+        rolled = state.time == nodeTime;
+        next();
     }
 
-    /** 玩家点了 Todo List 里的任务。 */
     public void selectTask(String taskId) {
-        if (phase != PHASE_FREE) {
-            return;
-        }
-        Task task = state.getTask(taskId);
-        if (task == null || !task.canWork()) {
-            return;
-        }
-        if (task.getWorkEventId() == null) {
-            return;
-        }
-        loadEvent(task.getWorkEventId(), task.getName());
+        if (phase != FREE) return;
+        Task t = state.task(taskId);
+        if (t == null || !t.canWork() || t.workEvent == null) return;
+        load(t.workEvent, t.name);
     }
 
-    /** 玩家点了常驻行动（睡觉、休息、吃饭……）。 */
     public void selectAction(String eventId) {
-        if (phase != PHASE_FREE) {
-            return;
-        }
-        EventDefinition event = eventMap.get(eventId);
-        if (event == null || !eventHasAvailableOption(event)) {
-            return;
-        }
-        loadEvent(eventId, null);
+        if (phase != FREE) return;
+        load(eventId, null);
     }
 
-    /**
-     * Consume the in-game time for walking between campus locations.
-     *
-     * The map animation calls this once, at the end of the walk. It never
-     * advances time once per animation frame. A class, deadline, or ending
-     * boundary can shorten the walk, and nextNode() then immediately applies
-     * the scheduled rule so moving around campus cannot bypass the timetable.
-     */
-    public TravelResult travel(int requestedMinutes) {
-        int planned = Math.max(1, requestedMinutes);
-        if (phase != PHASE_FREE) {
-            return new TravelResult(planned, 0, false, true);
-        }
-
-        int start = state.time;
-        int boundary = earliestBoundaryAfter(start);
-        int available = Math.max(0, boundary - start);
-        int used = Math.min(planned, available);
-        state.time = state.time + used;
-
-        boolean arrived = used == planned;
-        boolean interrupted = !arrived;
-        state.history.push("【" + getDayName(state.day()) + " "
-                + getClockText(state.minuteOfDay()) + "】步行 "
-                + used + " 分钟" + (arrived ? "，抵达校园目的地。" : "，被下一项安排打断。"));
-        while (state.history.size() > 40) {
-            state.history.remove(0);
-        }
-
-        randomRolled = false;
-        nextNode();
-        return new TravelResult(planned, used, arrived, interrupted);
-    }
-
-    /**
-     * Check whether an action is currently valid.
-     * The location panel uses this to disable activities whose money or role
-     * requirement is not met. The engine remains the source of truth.
-     */
-    public boolean canStartAction(String eventId) {
-        EventDefinition event = eventMap.get(eventId);
-        if (event == null || event.getTriggerType() != EventDefinition.ACTION_CLICK) {
-            return false;
-        }
-        return ConditionChecker.matchesAll(event.getConditions(), state)
-                && eventHasAvailableOption(event);
-    }
-
-    /** A choice must exist before an event is opened; otherwise the player could get stuck. */
-    private boolean eventHasAvailableOption(EventDefinition event) {
-        for (int i = 0; i < event.getOptions().size(); i++) {
-            if (ConditionChecker.matchesAll(event.getOptions().get(i).getConditions(), state)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // =====================================================================
-    //  结算：一次 Outcome 真正执行
-    // =====================================================================
-
-    /**
-     * 按概率规则抽出一个结果。
-     *
-     * 这里就是多态的用处：引擎只知道“规则”这个接口会给我一个结果，
-     * 完全不知道背后是固定概率还是按任务表现算概率，也没有 if 分支。
-     * 想加第三种规则，只要再写一个实现类并在 ruleFor 里注册。
-     */
     private Outcome pickOutcome(Option op) {
-        ProbabilityRule rule = ruleFor(op);
-        return rule.pick(op.getOutcomes(), state, state.random);
-    }
-
-    /** 根据选项里记录的标记，选出对应的规则实现。 */
-    private ProbabilityRule ruleFor(Option op) {
-        if (op.getProbabilityRule() == Option.TASK_PERFORMANCE) {
-            return new PerformanceRule(op.getPerformanceTaskId());
+        if (op.perfTask == null) {
+            ArrayList<Integer> weights = new ArrayList<Integer>();
+            for (Outcome o : op.outcomes) weights.add(o.prob);
+            return op.outcomes.get(Rules.pick(weights, state.random));
         }
-        return new FixedRule();
-    }
-
-    /**
-     * 方便别的类（界面、测试）问“这个进度质量大概会是什么表现”，
-     * 真正实现放在 PerformanceRule 里，只有一份表。
-     */
-    public static int[] performanceProbabilities(int progress, int quality) {
-        return PerformanceRule.table(progress, quality);
-    }
-
-    /**
-     * 真正执行一个 Outcome：
-     *  1) 算出“本来要多长时间”，再被最早的固定日程/截止/结束边界截断；
-     *  2) 按实际做了多少，用 effectMode 换算数值变化；
-     *  3) 任务收益先乘属性/精力系数，再乘时间比例；
-     *  4) 创建/冻结/关闭任务和标记这类“离散效果”只在完整做完时才提交；
-     *  5) 推进时间，记录历史。
-     */
-    private void settle(Option option, Outcome outcome) {
-        int planned = outcome.getDurationMinutes();
-        int target = state.time + planned;
-        int limit = earliestBoundaryAfter(state.time);
-        int stop = target;
-        if (stop > limit) {
-            stop = limit;          // 被固定日程/截止/结束边界截断
-        }
-        int actual = stop - state.time;
-        boolean interrupted = actual < planned;
-        double ratio = 1.0;
-        if (planned > 0) {
-            ratio = (double) actual / (double) planned;
-        }
-
-        // 行动开始时的精力快照：收益系数用它，不能拿结算后掉下来的精力回算
-        int energyAtStart = state.stats.getEnergy();
-
-        // ---------- 1) 六项数值 ----------
-        for (Map.Entry<String, Integer> e : outcome.getStatChanges().entrySet()) {
-            String field = e.getKey();
-            int delta = e.getValue().intValue();
-            if (delta == 0) {
-                continue;
-            }
-            if (field.equals("money")) {
-                // 金钱按“一次性支付”处理：被打断就不收/不退，避免重复收费
-                if (!interrupted) {
-                    state.stats.add(field, delta);
-                }
-                continue;
-            }
-            int applied = delta;
-            if (outcome.getEffectMode() == Outcome.PER_HOUR) {
-                applied = (int) Math.round(delta * actual / 60.0); // 每小时效果 × 实际小时数
-            } else if (outcome.getEffectMode() == Outcome.PRORATE && interrupted) {
-                applied = (int) Math.round(delta * ratio);         // 按完成比例打折
-            }
-            // 压力增加才乘心理韧性系数；减压不乘
-            if (field.equals("stress") && applied > 0) {
-                applied = (int) Math.round(applied * Modifier.stressFactor(outcome.getModifiers(), state));
-            }
-            state.stats.add(field, applied);
-        }
-
-        // ---------- 2) 任务进度与质量 ----------
-        double taskFactor = Modifier.taskFactor(outcome.getModifiers(), state, energyAtStart);
-        for (Map.Entry<String, Integer> e : outcome.getTaskProgressChanges().entrySet()) {
-            applyTaskChange(e.getKey(), e.getValue().intValue(), true,
-                    taskFactor, ratio, interrupted, outcome.getEffectMode());
-        }
-        for (Map.Entry<String, Integer> e : outcome.getTaskQualityChanges().entrySet()) {
-            applyTaskChange(e.getKey(), e.getValue().intValue(), false,
-                    taskFactor, ratio, interrupted, outcome.getEffectMode());
-        }
-
-        // ---------- 3) 离散效果（只在完整执行时提交） ----------
-        if (!interrupted) {
-            for (int i = 0; i < outcome.getAddTasks().size(); i++) {
-                TaskInit init = outcome.getAddTasks().get(i);
-                createTask(init.taskId, init.progress, init.quality);
-            }
-            for (int i = 0; i < outcome.getFreezeTasks().size(); i++) {
-                Task t = state.getTask(outcome.getFreezeTasks().get(i));
-                if (t != null) {
-                    t.freeze();
-                }
-            }
-            for (int i = 0; i < outcome.getCloseTasks().size(); i++) {
-                Task t = state.getTask(outcome.getCloseTasks().get(i));
-                if (t != null) {
-                    t.close();
-                }
-            }
-            for (Map.Entry<String, String> e : outcome.getSetFlags().entrySet()) {
-                state.flags.put(e.getKey(), e.getValue());
-            }
-        }
-
-        // ---------- 4) 推进时间 ----------
-        state.time = stop;
-
-        // ---------- 5) 记录历史与冷却 ----------
-        if (currentEvent != null) {
-            state.occurredEvents.add(currentEvent.getId());
-            state.lastEventTime.put(currentEvent.getId(), Integer.valueOf(state.time));
-        }
-        String log = eventTitle == null ? "" : eventTitle;
-        state.history.push("【" + getDayName(state.day()) + " " + getClockText(state.minuteOfDay())
-                + "】" + log + "：" + stripLine(outcome.getResultText()));
-        if (state.history.size() > 40) {
-            state.history.remove(0); // 只留最近 40 条，避免越玩越占内存
-        }
-
-        // ---------- 6) 结果文字（被打断时追加提示） ----------
-        String text = outcome.getResultText();
-        if (interrupted) {
-            text = text + "\n\n（时间到了，你不得不先去做别的事情，实际只做了 "
-                    + actual + " 分钟。）";
-        }
-        currentOutcome = outcome;
-        eventBody = text;
-    }
-
-    /** 应用一次任务变化：先乘属性系数，再按时间比例打折，最后写进任务。 */
-    private void applyTaskChange(String taskId, int delta, boolean isProgress,
-                                 double factor, double ratio, boolean interrupted, int effectMode) {
-        if (delta == 0) {
-            return;
-        }
-        Task task = state.getTask(taskId);
-        if (task == null) {
-            return; // 任务不存在就安静跳过（内容校验阶段会把这种引用查出来）
-        }
-        int applied = delta;
-        if (delta > 0) {
-            applied = (int) Math.round(delta * factor); // 只有正向收益吃能力/精力修正
-        }
-        if (effectMode == Outcome.PER_HOUR) {
-            applied = (int) Math.round(applied * ratio);
-        } else if (effectMode == Outcome.PRORATE && interrupted) {
-            applied = (int) Math.round(applied * ratio);
-        }
-        if (isProgress) {
-            task.addProgress(applied);
+        int progress, quality;
+        if (op.perfTask.equals("T_CS201_PRE")) {
+            // 暂定：展示同时看提交快照与展示准备，取较小值（规则 02 §6.3）
+            Task pre = state.task("T_CS201_PRE");
+            Task project = state.task("T_CS201_PROJECT");
+            int pp = pre == null ? 0 : pre.effectiveProgress();
+            int pq = pre == null ? 0 : pre.effectiveQuality();
+            int jp = project == null ? 0 : project.effectiveProgress();
+            int jq = project == null ? 0 : project.effectiveQuality();
+            progress = Math.min(pp, jp);
+            quality = Math.min(pq, jq);
         } else {
-            task.addQuality(applied);
+            Task t = state.task(op.perfTask);
+            progress = t == null ? 0 : t.effectiveProgress();
+            quality = t == null ? 0 : t.effectiveQuality();
         }
+        int[] p = Rules.performance(progress, quality);
+        ArrayList<Integer> weights = new ArrayList<Integer>();
+        for (int x : p) weights.add(x);
+        int idx = Rules.pick(weights, state.random);
+        String want = idx == 0 ? "GOOD" : (idx == 2 ? "POOR" : "NORMAL");
+        for (Outcome o : op.outcomes) if (o.id.equals(want)) return o;
+        return op.outcomes.get(0);
     }
 
-    /**
-     * 当前时刻之后，最早的“边界”是哪一分钟？
-     * 边界包括：下一件固定日程/截止、游戏结束时间。
-     * 多小时的行动会被它截断（例如周四早上 07:00 睡觉，10:00 有课就只睡 3 小时）。
-     */
-    private int earliestBoundaryAfter(int fromTime) {
-        int best = END_TIME;
-        Object[] entries = scheduleQueue.toArray();
-        for (int i = 0; i < entries.length; i++) {
-            ScheduleEntry e = (ScheduleEntry) entries[i];
-            if (e.isDone()) {
+    // ---------------------------------------------------------------- 结算
+
+    private void settle(Outcome o) {
+        int planned = o.minutes;
+        int stop = Math.min(state.time + planned, boundary());
+        int actual = stop - state.time;
+        boolean cut = actual < planned;
+        double ratio = planned > 0 ? (double) actual / planned : 1.0;
+        int energyAtStart = state.stats.energy;
+
+        for (Map.Entry<String, Integer> e : o.stats.entrySet()) {
+            String f = e.getKey();
+            int d = e.getValue();
+            if (d == 0) continue;
+            if (f.equals("money")) {
+                if (!cut) state.stats.add(f, d);
                 continue;
             }
-            int start = e.getAbsoluteStart();
-            if (start > fromTime && start < best) {
-                best = start;
+            int v = d;
+            if (o.mode == Outcome.PER_HOUR) v = (int) Math.round(d * actual / 60.0);
+            else if (o.mode == Outcome.PRORATE && cut) v = (int) Math.round(d * ratio);
+            if (f.equals("stress") && v > 0) v = (int) Math.round(v * Rules.stressFactor(o, state));
+            state.stats.add(f, v);
+        }
+
+        double factor = Rules.taskFactor(o, state, energyAtStart);
+        for (Map.Entry<String, Integer> e : o.progress.entrySet()) {
+            applyTask(e.getKey(), e.getValue(), true, factor, ratio, cut, o.mode);
+        }
+        for (Map.Entry<String, Integer> e : o.quality.entrySet()) {
+            applyTask(e.getKey(), e.getValue(), false, factor, ratio, cut, o.mode);
+        }
+
+        if (!cut) {
+            for (String[] t : o.addTasks) createTask(t[0], Integer.parseInt(t[1]), Integer.parseInt(t[2]));
+            for (String id : o.freeze) {
+                Task t = state.task(id);
+                if (t != null) t.freeze();
             }
+            for (String id : o.close) {
+                Task t = state.task(id);
+                if (t != null) t.close();
+            }
+            state.flags.putAll(o.flags);
+        }
+
+        state.time = stop;
+        if (currentEvent != null) {
+            state.occurred.add(currentEvent.id);
+            state.lastTime.put(currentEvent.id, state.time);
+        }
+        state.log("【" + weekOf(state.day()) + " " + dayName(state.day()) + " " + clock(state.minute()) + "】"
+                + title + "：" + firstLine(o.text));
+
+        body = o.text;
+        if (cut) body += "\n\n（时间到了，你不得不先去做别的事，实际只做了 " + actual + " 分钟。）";
+    }
+
+    private void applyTask(String id, int delta, boolean progress, double factor,
+                           double ratio, boolean cut, int mode) {
+        if (delta == 0) return;
+        Task t = state.task(id);
+        if (t == null) return;
+        int v = delta;
+        if (v > 0) v = (int) Math.round(v * factor);
+        if (mode == Outcome.PER_HOUR) v = (int) Math.round(v * ratio);
+        else if (mode == Outcome.PRORATE && cut) v = (int) Math.round(v * ratio);
+        if (progress) t.addProgress(v);
+        else t.addQuality(v);
+    }
+
+    private int boundary() {
+        int best = END_TIME;
+        for (ScheduleEntry s : queue) {
+            if (s.done) continue;
+            int t = s.absStart();
+            if (t > state.time && t < best) best = t;
         }
         return best;
     }
 
-    /** 按模板创建一个任务（同 ID 已存在则什么都不做）。 */
-    private void createTask(String taskId, int progress, int quality) {
-        Task template = taskTemplates.get(taskId);
-        if (template == null) {
-            return;
-        }
-        if (state.getTask(taskId) != null) {
-            return; // 规则 R10：已存在就不覆盖
-        }
-        Task task = template.copyTemplate();
-        task.setProgress(progress);
-        task.setQuality(quality);
-        state.addTask(task);
+    private void createTask(String id, int progress, int quality) {
+        Task tpl = taskTemplates.get(id);
+        if (tpl == null || state.task(id) != null) return;
+        Task t = tpl.copy();
+        t.setProgress(progress);
+        t.setQuality(quality);
+        state.addTask(t);
     }
 
-    // =====================================================================
-    //  结束与结局
-    // =====================================================================
-
-    /** 到达第 7 天 24:00：结算数值、算出一个结局。 */
-    private void finishGame() {
-        phase = PHASE_ENDED;
+    private void finish() {
+        phase = ENDED;
         currentEvent = null;
-
-        // 综合分：学业最重要，其次是压力/生活/健康，再看 Project 的完成情况
-        int projectBonus = 0;
-        Task project = state.getTask("T_CS201_PROJECT");
-        if (project != null) {
-            if (project.getStatus() == Task.READY) {
-                projectBonus = 10;
-            } else if (project.getStatus() == Task.LOCKED || project.getStatus() == Task.CLOSED) {
-                projectBonus = 6;
-            }
-        }
-
-        int score = (int) Math.round(
-                state.stats.getAcademic() * 0.40
-                + (100 - state.stats.getStress()) * 0.15
-                + state.stats.getLife() * 0.15
-                + state.stats.getHealth() * 0.20
-                + projectBonus);
-
-        if (score >= 82) {
-            endingTitle = "一、传说中的第七周幸存者";
-            endingReason = "你不仅活下来了，还活得不错。";
-        } else if (score >= 65) {
-            endingTitle = "二、有惊无险";
-            endingReason = "该交的都交了，该睡的觉少睡了几个晚上。";
-        } else if (score >= 48) {
-            endingTitle = "三、勉强活着";
-            endingReason = "第七周结束了，你只想躺一整天。";
-        } else {
-            endingTitle = "四、这一周把你打败了";
-            endingReason = "事情太多，你终于明白有些周只能熬过去。";
-        }
-        endingText = "Week 7 结束了。综合分 " + score + " / 100。\n\n" + endingReason;
-        state.history.push("【结束】" + endingTitle);
+        endingTitle = "第七周结束了";
+        endingText = "你活到了周四晚上。最终状态与重要任务见右侧。";
+        state.log("【结束】第七周结束");
     }
 
-    // =====================================================================
-    //  给界面用的查询方法（界面只读这些，不直接改状态）
-    // =====================================================================
+    // ---------------------------------------------------------------- 给界面用
 
-    public GameState getState() { return state; }
-    public int getPhase() { return phase; }
-    public EventDefinition getCurrentEvent() { return currentEvent; }
-    public Option getCurrentOption() { return currentOption; }
-    public Outcome getCurrentOutcome() { return currentOutcome; }
-    public String getEventTitle() { return eventTitle; }
-    public String getEventBody() { return eventBody; }
-    public String getEndingTitle() { return endingTitle; }
-    public String getEndingText() { return endingText; }
+    public GameState state() { return state; }
+    public int phase() { return phase; }
+    public String title() { return title; }
+    public String body() { return body; }
+    public String endingTitle() { return endingTitle; }
+    public String endingText() { return endingText; }
 
-    /** Todo 列表：只把还没结束的任务拿出来（已关闭的不显示）。 */
-    public ArrayList<Task> visibleTasks() {
+    public ArrayList<Task> tasks() {
         ArrayList<Task> list = new ArrayList<Task>();
-        for (int i = 0; i < state.taskOrder.size(); i++) {
-            Task t = state.getTask(state.taskOrder.get(i));
-            if (t == null) {
-                continue;
-            }
-            if (t.getStatus() == Task.CLOSED) {
-                continue;
-            }
-            list.add(t);
+        for (Task t : state.tasks.values()) if (t.status != Task.CLOSED) list.add(t);
+        return list;
+    }
+
+    public ArrayList<Event> actions() {
+        ArrayList<Event> list = new ArrayList<Event>();
+        for (Event e : eventList) {
+            if (e.trigger != Event.ACTION || !Rules.all(e.conds, state)) continue;
+            boolean usable = false;
+            for (Option o : e.options) if (Rules.all(o.conds, state)) usable = true;
+            if (usable) list.add(e);
         }
         return list;
     }
 
-    /** 常驻自由行动（睡觉、休息、吃饭……）：从事件库里按触发类型筛出来。 */
-    public ArrayList<EventDefinition> freeActions() {
-        ArrayList<EventDefinition> list = new ArrayList<EventDefinition>();
-        for (int i = 0; i < eventList.size(); i++) {
-            EventDefinition e = eventList.get(i);
-            if (e.getTriggerType() != EventDefinition.ACTION_CLICK) {
-                continue;
-            }
-            if (!ConditionChecker.matchesAll(e.getConditions(), state)) {
-                continue;
-            }
-            list.add(e);
-        }
-        return list;
-    }
-
-    /** 右上角显示的“下一安排：18:00 游泳”。 */
-    public String getNextScheduleText() {
-        ScheduleEntry best = null;
-        Object[] entries = scheduleQueue.toArray();
-        for (int i = 0; i < entries.length; i++) {
-            ScheduleEntry e = (ScheduleEntry) entries[i];
-            if (e.isDone()) {
-                continue;
-            }
-            if (e.getAbsoluteStart() < state.time) {
-                continue;
-            }
-            if (best == null || e.getAbsoluteStart() < best.getAbsoluteStart()) {
-                best = e;
-            }
-        }
-        if (best == null) {
-            return "本周没有更多固定安排了";
-        }
-        return getClockText(best.getStartMinuteOfDay()) + " " + best.getName();
-    }
-
-    /**
-     * 接下来还有哪些固定安排（按时间排序，最多 limit 条）。
-     * 界面右侧的“接下来”面板用它，让玩家随时知道后面被什么占住了。
-     */
-    public ArrayList<String> getUpcomingSchedule(int limit) {
+    public ArrayList<String> upcoming(int limit) {
         ArrayList<ScheduleEntry> list = new ArrayList<ScheduleEntry>();
-        Object[] entries = scheduleQueue.toArray();
-        for (int i = 0; i < entries.length; i++) {
-            ScheduleEntry e = (ScheduleEntry) entries[i];
-            if (e.isDone()) {
-                continue;
-            }
-            if (e.getAbsoluteStart() < state.time) {
-                continue;
-            }
-            list.add(e);
+        for (ScheduleEntry s : queue) {
+            if (!s.done && !s.hidden && s.absStart() >= state.time) list.add(s);
         }
-        // 按时间排序（数量很小，直接选择排序即可，不必再引入 Collections.sort）
-        for (int i = 0; i < list.size(); i++) {
-            for (int j = i + 1; j < list.size(); j++) {
-                if (list.get(j).compareTo(list.get(i)) < 0) {
-                    ScheduleEntry temp = list.get(i);
-                    list.set(i, list.get(j));
-                    list.set(j, temp);
-                }
-            }
-        }
-        ArrayList<String> result = new ArrayList<String>();
+        list.sort(null);
+        ArrayList<String> out = new ArrayList<String>();
         for (int i = 0; i < list.size() && i < limit; i++) {
-            ScheduleEntry e = list.get(i);
-            String type = "";
-            if (e.getType() == ScheduleEntry.DEADLINE) {
-                type = "截止";
-            } else if (e.getType() == ScheduleEntry.OPTIONAL) {
-                type = "可选";
-            }
-            result.add(getDayName(e.getDay()) + " " + getClockText(e.getStartMinuteOfDay())
-                    + "　" + e.getName() + (type.length() > 0 ? "（" + type + "）" : ""));
+            ScheduleEntry s = list.get(i);
+            String tag = s.type == ScheduleEntry.DEADLINE ? "（截止）"
+                    : (s.type == ScheduleEntry.OPTIONAL ? "（可选）" : "");
+            out.add(weekOf(s.day) + " " + dayName(s.day) + " " + clock(s.start) + "　" + s.name + tag);
         }
-        return result;
+        return out;
     }
 
-    /** 顶部时间文字，例如 “第 4 天 · 周一 12/07 · 14:00”。 */
-    public String getTimeText() {
-        // 到达结束边界时 state.time 正好是 10080，day() 会算出第 8 天，
-        // 但游戏里没有第 8 天，这里特判成“第 7 天 24:00”。
-        if (state.time >= END_TIME) {
-            return "第 7 天 · 周四 12/10 · 24:00（结束）";
-        }
-        return "第 " + state.day() + " 天 · " + getDayName(state.day())
-                + " · " + getClockText(state.minuteOfDay());
+    public String nextText() {
+        ArrayList<String> u = upcoming(1);
+        return u.isEmpty() ? "本周没有更多固定安排" : u.get(0);
     }
 
-    /** 把分钟数变成 “14:05” 这种钟表文字。 */
-    public static String getClockText(int minuteOfDay) {
-        int hour = minuteOfDay / 60;
-        int minute = minuteOfDay % 60;
-        String h = hour < 10 ? "0" + hour : "" + hour;
-        String m = minute < 10 ? "0" + minute : "" + minute;
-        return h + ":" + m;
+    public String timeText() {
+        if (state.time >= END_TIME) return "Week 7 周四 24:00（结束）";
+        return weekOf(state.day()) + " " + dayName(state.day()) + " " + clock(state.minute());
     }
 
-    /** 第几天对应的星期（第 1 天是 12/4 周五）。 */
-    public static String getDayName(int day) {
-        if (day == 1) return "周五 12/04";
-        if (day == 2) return "周六 12/05";
-        if (day == 3) return "周日 12/06";
-        if (day == 4) return "周一 12/07";
-        if (day == 5) return "周二 12/08";
-        if (day == 6) return "周三 12/09";
-        return "周四 12/10";
+    public static String clock(int minuteOfDay) {
+        int h = minuteOfDay / 60, m = minuteOfDay % 60;
+        return (h < 10 ? "0" + h : "" + h) + ":" + (m < 10 ? "0" + m : "" + m);
     }
 
-    /** 结果文字在历史里只留第一行，避免侧栏被撑爆。 */
-    private String stripLine(String text) {
-        if (text == null) {
-            return "";
-        }
-        int index = text.indexOf('\n');
-        if (index < 0) {
-            return text;
-        }
-        return text.substring(0, index);
+    public static String dayName(int day) {
+        String[] names = {"周五", "周六", "周日", "周一", "周二", "周三", "周四"};
+        return day >= 1 && day <= 7 ? names[day - 1] : "周四";
+    }
+
+    /** 第 1-3 天是 Week 6，第 4-7 天是 Week 7。 */
+    public static String weekOf(int day) {
+        return day <= 3 ? "Week 6" : "Week 7";
+    }
+
+    private String firstLine(String text) {
+        int i = text == null ? -1 : text.indexOf('\n');
+        return i < 0 ? (text == null ? "" : text) : text.substring(0, i);
     }
 }
