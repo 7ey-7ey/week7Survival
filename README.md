@@ -1,0 +1,147 @@
+# DKU Campus Life: Week 7 Survival Trial
+
+COMPSCI 201, Fall 2026 (Session 2), Final Group Project
+Group members: Arric Shi, Tianqi Yin, Minghua Su
+
+A small Java Swing life-sim. You play a DKU student trying to survive "Week 7",
+from **Friday 12/04 08:00 to Thursday 12/10 24:00**. Move around a simple
+campus map, work on three assignments, attend fixed classes and presentations,
+and deal with random events while keeping six stats in balance. The game ends
+on its own and gives one of four endings. (In-game text is in Chinese.)
+
+This is the slimmed-down version: about 900 lines of code (not counting
+comments or blank lines) in 15 files, with no images. The whole UI is drawn
+with plain Swing components and rectangles.
+
+---
+
+## 1. Run
+
+Requires Java 8 or newer. From this folder:
+
+```bash
+java -jar Week7SurvivalTrial.jar
+```
+
+## 2. Build from source
+
+`-encoding UTF-8` is required because the source contains Chinese text.
+
+**Windows (PowerShell)**
+
+```powershell
+javac -encoding UTF-8 -d build (Get-ChildItem -Recurse -Filter *.java src | ForEach-Object { $_.FullName })
+java -cp build week7.App
+```
+
+**macOS / Linux**
+
+```bash
+javac -encoding UTF-8 -d build $(find src -name '*.java')
+java -cp build week7.App
+```
+
+On JDK 9 or newer, add `--release 8` to `javac` so the classes still run on Java 8.
+
+**Re-package the JAR** (JDK 9+):
+
+```bash
+jar --create --file Week7SurvivalTrial.jar --main-class week7.App -C build .
+```
+
+In IntelliJ IDEA, open the folder (`Week7SurvivalTrial.iml` marks `src` as the
+source root) and run `week7.App`.
+
+## 3. Test
+
+```bash
+java -cp build week7.test.SelfTest
+```
+
+This runs without opening a window. It plays 200 random games and checks that
+each one reaches Thursday 24:00 with all four CS201 lectures. It also checks
+the attribute budget, that the same seed gives the same result, that
+"play again" still has the full schedule, and that the Final Project bonus
+follows the project's progress and quality.
+
+## 4. Code structure
+
+```
+src/week7/App.java                 Entry point: opens MainFrame
+src/week7/model/                   Data classes
+    Stats                          6 stats (academic, stress, energy, life, health, money)
+    Attributes                     4 starting attributes and their multipliers
+    Task                           assignment with progress / quality, can be submitted
+    GameEvent, Option, Outcome     event -> buttons -> possible results
+    ScheduleEntry                  fixed event at a set time (sorted in a PriorityQueue)
+    Location                       map rectangle and the actions available there
+    GameState                      everything that changes during one game
+src/week7/engine/GameEngine.java   Game loop, time, settlement, random events, ending
+src/week7/content/Content.java     All tasks, events, schedule entries and locations
+src/week7/ui/MainFrame.java        The only window: stats bar, event text, buttons, log
+src/week7/ui/MapPanel.java         Campus map drawn with rectangles; click to move
+src/week7/test/SelfTest.java       Headless automatic test
+```
+
+Dependencies go one way: `ui -> engine -> model` and `content -> model`.
+The engine has no Swing code.
+Data structures used: `HashMap` / `LinkedHashMap` (events, tasks, stats by
+name), `PriorityQueue` (schedule ordered by time), `ArrayDeque` (recent log,
+newest first), `ArrayList` (options, outcomes, locations).
+
+## 5. How to play
+
+1. **Setup:** give four attributes 1 to 5 points each, at most 14 in total:
+   STEM and humanities (how much each hour of work adds to a task), resilience
+   (how fast stress grows), and family wealth (starting money = 50 + 50 x wealth).
+2. **Main window:**
+   - Top: current time, the next fixed event and the six stats.
+   - Left: the campus map. Click a building to walk there (10 minutes).
+   - Right: the current event, with one button per choice.
+   - Bottom: a log of what happened, newest first.
+3. **Free time:** the right side lists your three tasks (clicking one walks you
+   to the right building first) and the actions available where you are:
+
+   | Location | What you can do there |
+   |---|---|
+   | Dorm | Sleep 8 hours, rest 1 hour |
+   | Library | Final Project, Final Presentation prep |
+   | Academic Building | Simulation prep |
+   | Dining Hall | Eat (¥25) |
+   | Student Center | Have fun (¥40), go out with friends (¥60) |
+   | Gym | Work out |
+
+4. **Working on a task** takes an hour. Pick "push progress" or "polish
+   quality". How much you get done depends on the matching attribute and your
+   energy: below 60 energy you work at 80%, below 40 at 60%, and below 20 at 40%.
+5. **Fixed schedule:** these events interrupt whatever you are doing. If an
+   action gets cut short, all of its effects (money included) are scaled down
+   to the minutes you actually spent.
+
+   | Day | Events |
+   |---|---|
+   | Mon 12/07 | Simulation Day 1 10:00, CS201 13:15, swimming 18:00 |
+   | Tue 12/08 | CS201 13:15 |
+   | Wed 12/09 | Simulation Day 2 10:00, CS201 13:15, swimming 18:00, **Final Project due 23:50** |
+   | Thu 12/10 | Simulation Day 3 10:00, CS201 13:15, CS201 Final Presentation 16:15 |
+
+   Presentations go well, okay or badly depending on how far along the matching
+   task is (score = average of progress and quality: 80 or more gives a 75% chance
+   of "good", 50 or more gives 45%, otherwise 15%).
+6. **Random events:** after each action there is a 20% chance of one: scrolling
+   Bilibili, a friend's dinner invite, the shared AI quota running out, a group
+   mate not showing up, a breakdown (only when stress is 80 or more), or dozing
+   off (only when energy is below 30).
+7. **Ending:** at Thursday 24:00 the score out of 100 is
+   `academic x 0.4 + (100 - stress) x 0.15 + life x 0.15 + health x 0.2 + Final Project score / 10`.
+   82 or more: "Legendary Week 7 survivor"; 65 or more: "Close call";
+   48 or more: "Barely alive"; below that: "This week beat you". The ending
+   shows every task's result and each presentation's result. "Play again"
+   starts a completely fresh game.
+
+## 6. Known limitations
+
+- The numbers are rough. In 200 random-play games most scores landed between
+  70 and 89, so the balance still needs playtesting with real players.
+- The previous full version (images, roles, random backgrounds, optional
+  events, more tests) is kept in `../week7Survival-original-backup/`.
